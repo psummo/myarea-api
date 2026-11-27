@@ -873,10 +873,9 @@ class MyArea:
         return None
 
     def set_hours_if_needed(self, tsid: int, detail: dict, day_iso: str, hours: float, order: dict) -> None:
+        # Nessun controllo sul valore attuale: si scrive sempre il valore richiesto
+        # (FERIE = 0, altrimenti ore calcolate), il valore letto serve solo al log.
         cur = self.hours_for_day(detail, day_iso)
-        if cur is not None and abs(cur - hours) < 0.01:
-            print("[+] timesheet %s già %s, skip" % (day_iso, cur))
-            return
         print("[+] timesheet %s %s -> %s" % (day_iso, cur, hours))
         self.add_hour(tsid, day_iso, hours, order)
 

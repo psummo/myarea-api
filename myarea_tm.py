@@ -1154,6 +1154,12 @@ def main() -> int:
     ap.add_argument("--inizio", default="09:00")
     ap.add_argument("--fine", default="18:00")
     ap.add_argument(
+        "--ore",
+        type=float,
+        default=None,
+        help="imposta solo le ore del timesheet sui giorni di --data (es. --ore 0 --data 26,27), senza toccare le richieste",
+    )
+    ap.add_argument(
         "--ancheInAttesa",
         action="store_true",
         help="in --cancella include anche le in attesa (default: solo approvate)",
@@ -1229,6 +1235,20 @@ def main() -> int:
         except Exception as e:
             print("ERRORE", e, file=sys.stderr)
             return 1
+        return 0
+
+    if args.ore is not None:
+        if not args.data:
+            print("Serve --data (es. 26 oppure 26-27,30)", file=sys.stderr)
+            return 1
+        for day in giorni_da_spec(args.data):
+            year, month, _ = (int(x) for x in day.split("-"))
+            client.assert_timesheet_aperto(year, month)
+            tsid, detail = client.open_timesheet(year, month)
+            order = client.extract_order(detail)
+            client.add_hour(tsid, day, args.ore, order)
+            tsid, detail = client.open_timesheet(year, month)
+            print("[+] fatto", day, "ore richieste", args.ore, "- ora nel timesheet:", client.hours_for_day(detail, day))
         return 0
 
     if (args.crea or args.cancella) and not args.data:

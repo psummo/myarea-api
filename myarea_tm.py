@@ -872,12 +872,48 @@ class MyArea:
                             return float(val or 0)
         return None
 
+    def cells_for_day(self, detail: dict, day_iso: str) -> list:
+        """Celle ore (commessa/step/tipo ora) del giorno con valore diverso da 0."""
+        model = detail.get("model") or detail
+        out = []
+        for order in model.get("orders") or []:
+            for step in order.get("steps") or []:
+                for ht in step.get("hourTypes") or []:
+                    for d in ht.get("days") or []:
+                        if not str(d.get("day") or "").startswith(day_iso):
+                            continue
+                        val = d.get("numericValue")
+                        if val is None and d.get("value"):
+                            try:
+                                val = float(str(d.get("value")).replace(",", "."))
+                            except ValueError:
+                                val = None
+                        if val:
+                            out.append({
+                                "orderId": order.get("id") or step.get("orderId"),
+                                "stepId": step.get("id"),
+                                "nodeId": step.get("nodeId"),
+                                "hourTypeId": ht.get("id") or 2,
+                                "code": order.get("code") or step.get("code"),
+                                "value": float(val),
+                            })
+        return out
+
     def set_hours_if_needed(self, tsid: int, detail: dict, day_iso: str, hours: float, order: dict) -> None:
         # Nessun controllo sul valore attuale: si scrive sempre il valore richiesto
         # (FERIE = 0, altrimenti ore calcolate), il valore letto serve solo al log.
         cur = self.hours_for_day(detail, day_iso)
         print("[+] timesheet %s %s -> %s" % (day_iso, cur, hours))
         self.add_hour(tsid, day_iso, hours, order)
+        if hours == 0:
+            # Giorno a 0 ore (FERIE, ROL intero): azzera anche le ore finite su
+            # altre commesse/step/tipi ora, non solo sulla prima commessa.
+            key = (order.get("orderId"), order.get("stepId"), order.get("hourTypeId", 2))
+            for c in self.cells_for_day(detail, day_iso):
+                if (c["orderId"], c["stepId"], c["hourTypeId"]) == key:
+                    continue
+                print("[+] azzero anche", c.get("code") or c["orderId"], "tipo ora", c["hourTypeId"], c["value"])
+                self.add_hour(tsid, day_iso, 0, c)
 
     def add_hour(self, tsid: int, day_iso: str, hours: float, order: dict) -> dict:
         print("[+] AddTimeSheetHour", day_iso, hours)
@@ -1255,6 +1291,11 @@ def main() -> int:
                 for t in skipped:
                     print("SKIP in attesa", t["causale"], t["idRequest"], "(usa --ancheInAttesa)")
             print(day, "da cancellare:", len(targets))
+            tolti = {t.get("idRequest") for t in targets}
+            ferie_rimaste = [
+                t for t in client.covering(items, day, "FERIE")
+                if t["stato"] in ("waiting", "approved") and t.get("idRequest") not in tolti
+            ]
             for t in targets:
                 print(" -", t["causale"], t["stato"], t["dal"], t["al"], t["idRequest"])
                 if t["stato"] == "waiting":
@@ -1265,7 +1306,10 @@ def main() -> int:
                 ts_cache[key] = client.open_timesheet(year, month)
             tsid, detail = ts_cache[key]
             order = client.extract_order(detail)
-            client.set_hours_if_needed(tsid, detail, day, 8, order)
+            ore = 0 if ferie_rimaste else 8
+            if ferie_rimaste:
+                print(" FERIE ancora presente", day, "-> timesheet resta 0")
+            client.set_hours_if_needed(tsid, detail, day, ore, order)
         return 0
 
     if args.crea:
@@ -1309,7 +1353,12 @@ def main() -> int:
                 client.add_justification(cau, day, approver=_approver(cau), dalle=dalle, alle=alle)
     
             wrap_rol = causale == "ROL" and args.dalle and args.alle
-            if causale == "FERIE":
+            ferie_attive = client.covering(attivi, day, "FERIE")
+            if causale != "FERIE" and ferie_attive:
+                # Giorno già in FERIE: non creare SMWO/ROL sopra e non rimettere 8h.
+                print("SKIP", causale, day, "FERIE già presente (cancellala prima con --cancella --causale FERIE)")
+                ore = 0
+            elif causale == "FERIE":
                 client.drop_requests(client.covering(attivi, day, None))
                 client.add_justification("FERIE", day, approver=_approver("FERIE"))
                 ore = 0
@@ -1348,7 +1397,8 @@ def main() -> int:
                     ore = 8
             else:
                 ensure(causale, args.dalle, args.alle)
-                ore = 0 if causale == "FERIE" else 8
+                # ROL a giornata intera = 0 ore lavorate, come la FERIE
+                ore = 0 if causale == "ROL" and not (args.dalle or args.alle) else 8
     
             tsid, detail = client.open_timesheet(year, month)
             order = client.extract_order(detail)

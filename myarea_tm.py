@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.0"
+__version__ = "0.1.6"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")

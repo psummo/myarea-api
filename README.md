@@ -10,7 +10,7 @@ export MYAREA_USER=... MYAREA_PASS=...
 python3 myarea_tm.py --help
 ```
 
-Versione corrente: 0.1.0 (`python3 myarea_tm.py --version`).
+Versione corrente: 0.1.6 (`python3 myarea_tm.py --version`).
 
 Il JWT viene salvato in `~/.cache/myarea_tm_token.json` (override con `MYAREA_TOKEN_FILE`).
 

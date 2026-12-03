@@ -837,15 +837,28 @@ class MyArea:
                 iso = "%04d-%02d-%02d" % (year, month, d)
                 wd = datetime(year, month, d).weekday()
                 giorni.append({"iso": iso, "rest": wd >= 5, "holiday": False, "vacancy": False})
-        n = skip = 0
+        # Le richieste già presenti (es. FERIE programmate) decidono le ore:
+        # senza questo controllo l'init scriveva 8 anche sui giorni di ferie.
+        attivi = [
+            t for t in self.flatten_requests(self.month_requests(year, month))
+            if t["stato"] in ("waiting", "approved")
+        ]
+        n = skip = ridotti = 0
         for g in giorni:
             if g["rest"] or g["holiday"] or g["vacancy"]:
                 print("SKIP", g["iso"], "rosso")
                 skip += 1
                 continue
-            self.set_hours_if_needed(tsid, detail, g["iso"], 8, order)
+            ore, motivo = ore_da_richieste(attivi, g["iso"])
+            if motivo:
+                print("[+]", g["iso"], motivo, "->", ore, "ore")
+                ridotti += 1
+            self.set_hours_if_needed(tsid, detail, g["iso"], ore, order)
             n += 1
-        print("[+] init %02d/%s 8h su %d giorni, skip %d" % (month, year, n, skip))
+        print(
+            "[+] init %02d/%s su %d giorni (%d con ferie/ROL), skip %d"
+            % (month, year, n, ridotti, skip)
+        )
 
     def open_timesheet(self, year: int, month: int) -> tuple[int, dict]:
         tsid = self.timesheet_id(year, month)
@@ -1070,6 +1083,26 @@ def _hhmm(total: int) -> str:
     return "%02d:%02d" % (total // 60, total % 60)
 
 
+def ore_da_richieste(attivi: list, day_iso: str) -> tuple[float, str]:
+    """Ore da dichiarare in un giorno in base alle richieste già presenti
+    (in attesa o approvate): FERIE o ROL intero -> 0, ROL a fascia ->
+    8 - durata arrotondata per eccesso all'ora, altrimenti 8."""
+    from math import ceil
+    del_giorno = [
+        t for t in attivi
+        if t.get("dal") and t["dal"] <= day_iso <= (t.get("al") or t["dal"])
+    ]
+    if any(t["causale"] == "FERIE" for t in del_giorno):
+        return 0, "FERIE"
+    rol = [t for t in del_giorno if t["causale"] == "ROL"]
+    if any(t.get("intera") or not (t.get("dalle") and t.get("alle")) for t in rol):
+        return 0, "ROL intero"
+    if rol:
+        minuti = sum(_minuti(t["alle"]) - _minuti(t["dalle"]) for t in rol)
+        return max(8 - int(ceil(minuti / 60.0)), 0), "ROL a fascia"
+    return 8, ""
+
+
 def fasce_intorno(buchi: list, inizio: str, fine: str) -> list:
     """buchi = [(dalle, alle), ...] già occupati da ROL. Ritorna fasce SMWO."""
     t0, t1 = _minuti(inizio), _minuti(fine)
@@ -1146,7 +1179,7 @@ def main() -> int:
     ap.add_argument("--quadratura", action="store_true")
     ap.add_argument("--chiudi", action="store_true", help="chiude il timesheet del mese")
     ap.add_argument("--apri", action="store_true", help="riapre il timesheet (operation 1)")
-    ap.add_argument("--init-mese", action="store_true", help="apre, commessa precedente, 8h sui giorni lavorativi")
+    ap.add_argument("--init-mese", action="store_true", help="apre, commessa precedente, 8h sui giorni lavorativi (0 con FERIE o ROL intero, ridotte con ROL a fascia)")
     ap.add_argument("--data", default=None, help="giorno mese corrente: 22 oppure 22-24,18. Se manca, oggi")
     ap.add_argument("--causale", default=None, help="ROL, SMWO, FERIE")
     ap.add_argument("--dalle", default=None)

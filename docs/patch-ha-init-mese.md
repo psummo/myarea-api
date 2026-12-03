@@ -22,8 +22,11 @@ def _hm(v) -> str | None:
 def ore_da_richieste(model: dict, day_iso: str) -> int:
     """FERIE o ROL intero -> 0, ROL a fascia -> 8 - ore (per eccesso), altrimenti 8."""
     rol_min = 0
+    revocate = {r.get("idRequest") for r in model.get("revoked") or []}
     for stato in ("waiting", "approved"):
         for r in model.get(stato) or []:
+            if stato == "approved" and r.get("idRequest") in revocate:
+                continue
             j = r.get("justification") or {}
             dal = str(j.get("fromDate") or "")[:10]
             al = str(j.get("toDate") or j.get("fromDate") or "")[:10]
@@ -55,9 +58,5 @@ def ore_da_richieste(model: dict, day_iso: str) -> int:
 ```python
                         "value": ore_da_richieste(req, iso),
 ```
-
-Nota: le approvate poi revocate compaiono anche in `revoked`; lo script le
-scarta, qui no. Effetto pratico: una FERIE approvata e poi revocata potrebbe
-dare 0 ore. Se serve, saltare le richieste il cui `idRequest` è in `revoked`.
 
 Poi riavvio di HA (lo fa l'utente).

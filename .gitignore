@@ -5,3 +5,4 @@ __pycache__/
 *.json
 !requirements.txt
 .cache/
+!custom_components/**/*.json

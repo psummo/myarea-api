@@ -1,0 +1,11 @@
+{
+  "domain": "myarea",
+  "name": "MyArea F2A Cartellino",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/psummo/myarea-api",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "0.1.7"
+}

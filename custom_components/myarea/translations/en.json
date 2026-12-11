@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MyArea F2A",
+        "description": "MyArea portal username and password",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "MyArea: update credentials",
+        "description": "MyArea login failed. Enter your current username and password.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "MyArea: change credentials",
+        "description": "New MyArea portal username and password",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Wrong username or password.",
+      "cannot_connect": "Login failed (network, portal or 2FA). Try again."
+    },
+    "abort": {
+      "already_configured": "This user is already configured",
+      "reauth_successful": "Credentials updated",
+      "reconfigure_successful": "Credentials updated"
+    }
+  }
+}

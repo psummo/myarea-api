@@ -28,3 +28,17 @@ quadratura, apertura/chiusura timesheet, inizializzazione del mese.
 
 Gli ID delle causali (SMWO, ROL, FERIE) e quelli di anagrafica, azienda e approvatore
 vengono letti da MyArea al login e alla prima richiesta: non serve configurare nulla.
+
+## Integrazione Home Assistant
+
+Il codice dell'integrazione `myarea` è in `custom_components/myarea/`. Si installa e si aggiorna con l'add-on
+**MyArea (installatore)** di questo repo:
+
+1. *Impostazioni > Componenti aggiuntivi > Store > ⋮ > Repository*: aggiungi `https://github.com/psummo/myarea-api`.
+2. Installa **MyArea (installatore)** e avvialo: copia `custom_components/myarea` in `/config` (la versione
+   precedente va in `/config/myarea_backup`).
+3. Riavvia Home Assistant.
+
+Per ogni modifica successiva basta riavviare l'add-on (lo fa da solo a ogni avvio di HA) e poi Home Assistant.
+Utente e password si cambiano da *Dispositivi e servizi > MyArea > ⋮ > Riconfigura*; se il login fallisce HA le
+chiede da solo. Nessun dato personale nel codice: anagrafica, azienda e approvatore arrivano da MyArea al login.

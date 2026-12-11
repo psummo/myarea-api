@@ -1,0 +1,24 @@
+name: MyArea (installatore)
+version: "1.0.0"
+slug: myarea_installer
+description: A ogni avvio scarica l'integrazione myarea dal repo git e la installa in /config/custom_components
+url: https://github.com/psummo/myarea-api
+arch:
+  - aarch64
+  - amd64
+  - armv7
+  - armhf
+  - i386
+init: false
+startup: once
+boot: auto
+homeassistant_api: true
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /config
+options:
+  branch: main
+schema:
+  github_token: password?
+  branch: str?

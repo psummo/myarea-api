@@ -1,0 +1,68 @@
+crea:
+  name: Crea richiesta
+  description: Crea SMWO, ROL o FERIE e aggiorna il timesheet
+  fields:
+    giorno:
+      name: Giorno
+      required: true
+      selector:
+        text:
+    causale:
+      name: Causale
+      required: true
+      example: SMWO
+      selector:
+        select:
+          options:
+            - SMWO
+            - ROL
+            - FERIE
+    dalle:
+      name: Dalle
+      required: false
+      example: "10:30"
+      selector:
+        text:
+    alle:
+      name: Alle
+      required: false
+      example: "12:30"
+      selector:
+        text:
+
+cancella:
+  name: Cancella richiesta
+  description: Revoca/cancella le richieste del giorno
+  fields:
+    giorno:
+      name: Giorno
+      required: true
+      selector:
+        text:
+    causale:
+      name: Causale
+      required: false
+      selector:
+        select:
+          options:
+            - SMWO
+            - ROL
+            - FERIE
+    anche_in_attesa:
+      name: Anche in attesa
+      required: false
+      default: true
+      selector:
+        boolean:
+
+chiudi:
+  name: Chiudi timesheet
+  description: CheckTimeSheet + chiusura del mese corrente
+
+apri:
+  name: Apri timesheet
+  description: Riapre il foglio (operation 1)
+
+init_mese:
+  name: Init mese
+  description: SaveVisit, apre, commessa precedente, 8h sui giorni lavorativi

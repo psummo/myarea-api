@@ -6,3 +6,4 @@ __pycache__/
 !requirements.txt
 .cache/
 !custom_components/**/*.json
+!hacs.json

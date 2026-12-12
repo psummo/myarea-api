@@ -1,23 +1,103 @@
 # myarea-api
 
-Script Python per usare MyArea F2A (cartellino/timesheet) via API, senza browser.
+Strumenti per usare MyArea F2A (cartellino/timesheet) via API, senza browser: uno script da terminale e
+un'integrazione per Home Assistant.
 
-## Uso
+> **Avviso.** Questo progetto **non** è un'API ufficiale né è fornito, supportato o approvato dagli sviluppatori
+> di MyArea. È uno sviluppo indipendente che usa le API web di MyArea, le stesse chiamate dal portale nel browser.
+> Le API possono cambiare senza preavviso e rompere il funzionamento. Si usa con le proprie credenziali e sotto la
+> propria responsabilità.
+
+## Indice
+
+- [Quale installazione scegliere](#quale-installazione-scegliere)
+- [Installazione su Home Assistant (HACS)](#installazione-su-home-assistant-hacs)
+- [Installazione standalone (script da terminale)](#installazione-standalone-script-da-terminale)
+- [Privacy e dati personali](#privacy-e-dati-personali)
+
+## Quale installazione scegliere
+
+| Modalità | Per chi | Cosa serve |
+|---|---|---|
+| [Home Assistant](#installazione-su-home-assistant-hacs) | chi vuole servizi, sensori e automazioni in HA | Home Assistant con HACS |
+| [Standalone](#installazione-standalone-script-da-terminale) | chi vuole lanciare i comandi da terminale o da cron | Python 3 e `requests` |
+
+Le due modalità sono indipendenti: non serve installarle entrambe.
+
+---
+
+## Installazione su Home Assistant (HACS)
+
+Integrazione `myarea` (versione 0.1.7), codice in `custom_components/myarea/`.
+
+### Installazione
+
+1. In HACS apri **⋮ > Repository personalizzati** e aggiungi `https://github.com/psummo/myarea-api` con tipo
+   **Integrazione**.
+2. Cerca **MyArea F2A Cartellino** in HACS e scaricala.
+3. Riavvia Home Assistant.
+4. *Impostazioni > Dispositivi e servizi > Aggiungi integrazione > MyArea F2A Cartellino*: inserisci utente e
+   password del portale MyArea.
+
+Gli aggiornamenti compaiono in HACS come per le altre integrazioni; dopo l'aggiornamento serve riavviare Home Assistant.
+
+### Credenziali
+
+Utente e password si cambiano da *Dispositivi e servizi > MyArea > ⋮ > Riconfigura*. Se il login fallisce
+(per esempio dopo un cambio password), Home Assistant chiede da solo le nuove credenziali.
+
+### Cosa offre
+
+- **Servizi**: `myarea.crea`, `myarea.cancella`, `myarea.chiudi`, `myarea.apri`, `myarea.init_mese`
+  (stessa logica dei comandi dello script).
+- **Entità**: sensori con esito dell'ultima operazione, elenco richieste del mese e quadratura, più pulsanti,
+  selettori e campi per inviare le richieste dalla dashboard.
+
+### Alternativa senza HACS: add-on installatore
+
+Nel repo c'è anche l'add-on **MyArea (installatore)** (`myarea_installer/`), che copia l'integrazione in
+`/config/custom_components/myarea` a ogni avvio (backup in `/config/myarea_backup`). Con HACS non serve: usalo
+solo se non hai HACS.
+
+1. *Impostazioni > Componenti aggiuntivi > Store > ⋮ > Repository*: aggiungi `https://github.com/psummo/myarea-api`.
+2. Installa **MyArea (installatore)** e avvialo.
+3. Riavvia Home Assistant.
+
+Non usare insieme add-on e HACS: entrambi scrivono nella stessa cartella.
+
+---
+
+## Installazione standalone (script da terminale)
+
+Script Python `myarea_tm.py` (versione 0.1.6, `python3 myarea_tm.py --version`). Non richiede Home Assistant.
+
+### Installazione
 
 ```bash
+git clone https://github.com/psummo/myarea-api.git
+cd myarea-api
 pip install -r requirements.txt
 export MYAREA_USER=... MYAREA_PASS=...
 python3 myarea_tm.py --help
 ```
 
-Versione corrente: 0.1.6 (`python3 myarea_tm.py --version`).
+Il JWT viene salvato in `~/.cache/myarea_tm_token.json` (permessi 0600) e riusato finché è valido.
 
-Il JWT viene salvato in `~/.cache/myarea_tm_token.json` (override con `MYAREA_TOKEN_FILE`).
+### Comandi principali
 
-Funzioni principali: elenco richieste, creazione/cancellazione di SMWO, ROL e FERIE,
-quadratura, apertura/chiusura timesheet, inizializzazione del mese.
+| Comando | Cosa fa |
+|---|---|
+| *(nessun flag)* | riepilogo delle richieste del mese (`--json` per il dato grezzo) |
+| `--crea --causale SMWO\|ROL\|FERIE [--data ...] [--dalle HH:MM --alle HH:MM]` | crea la richiesta e scrive le ore |
+| `--cancella [--data ...] [--causale ...] [--ancheInAttesa]` | revoca le richieste e ripristina le ore |
+| `--ore N --data ...` | scrive solo le ore del timesheet, senza toccare le richieste |
+| `--quadratura` | dettagli del timesheet e anomalie del mese |
+| `--chiudi` / `--apri` / `--init-mese` | chiude, riapre o inizializza il timesheet del mese |
 
-## Variabili d'ambiente opzionali
+`--data` accetta un giorno del mese corrente (`22`), intervalli e liste (`22-24,18`); se manca usa oggi.
+Esempi completi con `python3 myarea_tm.py --help`.
+
+### Variabili d'ambiente opzionali
 
 | Variabile | Scopo |
 |---|---|
@@ -26,19 +106,10 @@ quadratura, apertura/chiusura timesheet, inizializzazione del mese.
 | `MYAREA_APPROVER` | approvatore di fallback se l'API non lo restituisce |
 | `MYAREA_CLIENT_ID` | ID cliente/azienda, solo se `checkUserInstancesDirect` non lo restituisce |
 
-Gli ID delle causali (SMWO, ROL, FERIE) e quelli di anagrafica, azienda e approvatore
-vengono letti da MyArea al login e alla prima richiesta: non serve configurare nulla.
+---
 
-## Integrazione Home Assistant
+## Privacy e dati personali
 
-Il codice dell'integrazione `myarea` è in `custom_components/myarea/`. Si installa e si aggiorna con l'add-on
-**MyArea (installatore)** di questo repo:
-
-1. *Impostazioni > Componenti aggiuntivi > Store > ⋮ > Repository*: aggiungi `https://github.com/psummo/myarea-api`.
-2. Installa **MyArea (installatore)** e avvialo: copia `custom_components/myarea` in `/config` (la versione
-   precedente va in `/config/myarea_backup`).
-3. Riavvia Home Assistant.
-
-Per ogni modifica successiva basta riavviare l'add-on (lo fa da solo a ogni avvio di HA) e poi Home Assistant.
-Utente e password si cambiano da *Dispositivi e servizi > MyArea > ⋮ > Riconfigura*; se il login fallisce HA le
-chiede da solo. Nessun dato personale nel codice: anagrafica, azienda e approvatore arrivano da MyArea al login.
+Nel codice non ci sono dati personali. Gli ID delle causali (SMWO, ROL, FERIE) e quelli di anagrafica, azienda e
+approvatore vengono letti da MyArea al login e alla prima richiesta: non serve configurare nulla. Le credenziali
+restano sul tuo computer (variabili d'ambiente) o in Home Assistant (configurazione dell'integrazione).

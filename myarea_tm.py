@@ -16,11 +16,11 @@ import random
 import string
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.6"
+__version__ = "0.1.8"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -843,6 +843,9 @@ class MyArea:
             t for t in self.flatten_requests(self.month_requests(year, month))
             if t["stato"] in ("waiting", "approved")
         ]
+        # Il piano ferie annuale non compare tra le richieste: lo si vede dalle
+        # ore attese (0) del timesheet, come i festivi.
+        attese = ore_attese(detail)
         n = skip = ridotti = 0
         for g in giorni:
             if g["rest"] or g["holiday"] or g["vacancy"]:
@@ -850,13 +853,16 @@ class MyArea:
                 skip += 1
                 continue
             ore, motivo = ore_da_richieste(attivi, g["iso"])
+            ore0, motivo0 = ore_init(ore, g["iso"], attese)
+            if motivo0:
+                ore, motivo = ore0, motivo0
             if motivo:
                 print("[+]", g["iso"], motivo, "->", ore, "ore")
                 ridotti += 1
             self.set_hours_if_needed(tsid, detail, g["iso"], ore, order)
             n += 1
         print(
-            "[+] init %02d/%s su %d giorni (%d con ferie/ROL), skip %d"
+            "[+] init %02d/%s su %d giorni (%d con ferie/ROL/festivi), skip %d"
             % (month, year, n, ridotti, skip)
         )
 
@@ -1139,6 +1145,73 @@ def ore_da_richieste(attivi: list, day_iso: str) -> tuple[float, str]:
     return 8, ""
 
 
+# --- Festivi e ore attese (stessa logica di custom_components/myarea/calendario.py) ---
+# Festivi nazionali italiani a data fissa (mese, giorno).
+FESTIVI_FISSI = {
+    (1, 1), (1, 6), (4, 25), (5, 1), (6, 2),
+    (8, 15), (11, 1), (12, 8), (12, 25), (12, 26),
+}
+
+
+def pasqua(anno: int) -> date:
+    """Domenica di Pasqua (algoritmo gregoriano anonimo)."""
+    a = anno % 19
+    b, c = divmod(anno, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mese = (h + l - 7 * m + 114) // 31
+    giorno = (h + l - 7 * m + 114) % 31 + 1
+    return date(anno, mese, giorno)
+
+
+def festivo_nazionale(day_iso: str) -> bool:
+    d = date.fromisoformat(day_iso[:10])
+    if (d.month, d.day) in FESTIVI_FISSI:
+        return True
+    return d == pasqua(d.year) + timedelta(days=1)
+
+
+def _num(v) -> float | None:
+    if v is None or v == "":
+        return None
+    try:
+        return float(str(v).replace(",", "."))
+    except ValueError:
+        return None
+
+
+def ore_attese(detail: dict) -> dict[str, float]:
+    """Ore attese per giorno (presenceHours della riga QUADRATURA ORE del
+    timesheet). Lì MyArea mette 0 sui festivi e sui giorni del piano ferie
+    annuale, che non compaiono tra le richieste del mese."""
+    model = (detail or {}).get("model") or detail or {}
+    for c in model.get("checks") or []:
+        if c.get("id") == 1 or "QUADRATURA" in str(c.get("name") or "").upper():
+            out = {}
+            for d in c.get("days") or []:
+                iso = str(d.get("day") or "")[:10]
+                att = _num(d.get("presenceHours"))
+                if iso and att is not None:
+                    out[iso] = att
+            return out
+    return {}
+
+
+def ore_init(ore_richieste: float, day_iso: str, attese: dict[str, float]) -> tuple[float, str]:
+    """Ore da scrivere all'apertura del mese: 0 sui festivi nazionali e sui
+    giorni con 0 ore attese (piano ferie), altrimenti quelle dalle richieste."""
+    if festivo_nazionale(day_iso):
+        return 0, "festivo"
+    if attese.get(day_iso) == 0:
+        return 0, "0 ore attese (piano ferie o festivo)"
+    return ore_richieste, ""
+
+
 def fasce_intorno(buchi: list, inizio: str, fine: str) -> list:
     """buchi = [(dalle, alle), ...] già occupati da ROL. Ritorna fasce SMWO."""
     t0, t1 = _minuti(inizio), _minuti(fine)
@@ -1215,7 +1288,7 @@ def main() -> int:
     ap.add_argument("--quadratura", action="store_true")
     ap.add_argument("--chiudi", action="store_true", help="chiude il timesheet del mese")
     ap.add_argument("--apri", action="store_true", help="riapre il timesheet (operation 1)")
-    ap.add_argument("--init-mese", action="store_true", help="apre, commessa precedente, 8h sui giorni lavorativi (0 con FERIE o ROL intero, ridotte con ROL a fascia)")
+    ap.add_argument("--init-mese", action="store_true", help="apre, commessa precedente, 8h sui giorni lavorativi (0 con FERIE, piano ferie, festivi o ROL intero, ridotte con ROL a fascia)")
     ap.add_argument("--data", default=None, help="giorno mese corrente: 22 oppure 22-24,18. Se manca, oggi")
     ap.add_argument("--causale", default=None, help="ROL, SMWO, FERIE")
     ap.add_argument("--dalle", default=None)

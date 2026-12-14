@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import aiohttp
 
+from .calendario import ore_attese, ore_init
 from .const import (
     ANAG_ID,
     API,
@@ -518,61 +519,48 @@ class MyAreaApi:
         order_id = orders[0].get("id") or step.get("orderId")
         step_id = step.get("id")
         node_id = step.get("nodeId")
-        # ore per giorno in base alle richieste già presenti (FERIE -> 0, ROL -> 8 - ore)
+        # Ore per giorno: richieste già presenti (FERIE -> 0, ROL -> 8 - ore),
+        # poi festivi nazionali e giorni con 0 ore attese nel timesheet (piano
+        # ferie annuale, che non compare tra le richieste del mese) -> 0.
         req = (await self.month_requests(year, month)).get("model") or {}
-        n = skip = 0
-        days = model.get("days") or []
-        if not days:
+        attese = ore_attese(detail)
+        n = skip = zero = 0
+        giorni = []
+        for d in model.get("days") or []:
+            iso = str(d.get("date") or d.get("day") or "")[:10]
+            if not iso or iso == "None":
+                continue
+            giorni.append((iso, bool(d.get("isRest") or d.get("isHoliday") or d.get("isVacancy"))))
+        if not giorni:
             import calendar
             for d in range(1, calendar.monthrange(year, month)[1] + 1):
-                iso = f"{year:04d}-{month:02d}-{d:02d}"
-                if date(year, month, d).weekday() >= 5:
-                    skip += 1
-                    continue
-                await self.tmapi(
-                    "timeSheet/AddTimeSheetHour",
-                    {
-                        "day": iso + "T00:00:00",
-                        "hourTypeId": 2,
-                        "notes": None,
-                        "orderId": order_id,
-                        "stepId": step_id,
-                        "nodeId": node_id,
-                        "timesheetId": tsid,
-                        "value": ore_da_richieste(req, iso),
-                        "planned": False,
-                        "dayOnly": False,
-                    },
-                    module="timesheet",
-                )
-                n += 1
-        else:
-            for d in days:
-                iso = str(d.get("date") or d.get("day") or "")[:10]
-                if not iso or iso == "None":
-                    continue
-                if d.get("isRest") or d.get("isHoliday") or d.get("isVacancy"):
-                    skip += 1
-                    continue
-                await self.tmapi(
-                    "timeSheet/AddTimeSheetHour",
-                    {
-                        "day": iso + "T00:00:00",
-                        "hourTypeId": 2,
-                        "notes": None,
-                        "orderId": order_id,
-                        "stepId": step_id,
-                        "nodeId": node_id,
-                        "timesheetId": tsid,
-                        "value": ore_da_richieste(req, iso),
-                        "planned": False,
-                        "dayOnly": False,
-                    },
-                    module="timesheet",
-                )
-                n += 1
+                giorni.append((f"{year:04d}-{month:02d}-{d:02d}", date(year, month, d).weekday() >= 5))
+        for iso, rosso in giorni:
+            if rosso:
+                skip += 1
+                continue
+            ore, _motivo = ore_init(ore_da_richieste(req, iso), iso, attese)
+            if ore == 0:
+                zero += 1
+            await self.tmapi(
+                "timeSheet/AddTimeSheetHour",
+                {
+                    "day": iso + "T00:00:00",
+                    "hourTypeId": 2,
+                    "notes": None,
+                    "orderId": order_id,
+                    "stepId": step_id,
+                    "nodeId": node_id,
+                    "timesheetId": tsid,
+                    "value": ore,
+                    "planned": False,
+                    "dayOnly": False,
+                },
+                module="timesheet",
+            )
+            n += 1
         code = orders[0].get("code") or ""
-        return f"Init {month:02d}/{year} id {tsid}: ore su {n} giorni ({code}), skip {skip}. Nessuna riapertura."
+        return f"Init {month:02d}/{year} id {tsid}: ore su {n} giorni ({code}), {zero} a 0 (ferie/festivi), skip {skip}. Nessuna riapertura."
 
     def flatten_month(self, data: dict) -> dict[str, list]:
         model = (data or {}).get("model") or {}

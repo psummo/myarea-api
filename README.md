@@ -93,6 +93,7 @@ Il JWT viene salvato in `~/.cache/myarea_tm_token.json` (permessi 0600) e riusat
 | `--ore N --data ...` | scrive solo le ore del timesheet, senza toccare le richieste |
 | `--quadratura` | dettagli del timesheet e anomalie del mese |
 | `--chiudi` / `--apri` / `--init-mese` | chiude, riapre o inizializza il timesheet del mese |
+| `export MYAREA_PASS='nuova_password'` poi `--force-login --login-only` | se lo script dà errore 401 (password cambiata): aggiorna la password e rifà il login |
 
 `--data` accetta un giorno del mese corrente (`22`), intervalli e liste (`22-24,18`); se manca usa oggi.
 Esempi completi con `python3 myarea_tm.py --help`.

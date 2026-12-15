@@ -231,7 +231,7 @@ class MyArea:
             timeout=30,
         )
         if r.status_code == 401:
-            raise RuntimeError("JWT scaduto (401). Rilancia con --force-login")
+            raise RuntimeError("JWT scaduto (401)")
         r.raise_for_status()
         data = r.json()
         if data.get("didError"):
@@ -1232,6 +1232,10 @@ Esempi (mese = quello di oggi; date fuori mese → errore)
 
   export MYAREA_USER=tuo_username MYAREA_PASS='...'
 
+  # errore 401 (password cambiata?): aggiorna la password e rifai il login
+  export MYAREA_PASS='nuova_password'
+  python3 myarea_tm.py --force-login --login-only
+
   # elenco richieste (default: mese corrente)
   python3 myarea_tm.py
   python3 myarea_tm.py --json
@@ -1270,7 +1274,32 @@ Esempi (mese = quello di oggi; date fuori mese → errore)
 """
 
 
+PASS_HINT = (
+    "Accesso rifiutato (401). Se hai cambiato la password su MyArea, aggiornala:\n"
+    "  export MYAREA_PASS='nuova_password'\n"
+    "poi rilancia con --force-login (es. python3 myarea_tm.py --force-login --login-only)."
+)
+
+
+def is_401(exc: BaseException) -> bool:
+    resp = getattr(exc, "response", None)
+    if resp is not None and getattr(resp, "status_code", None) == 401:
+        return True
+    return "401" in str(exc)
+
+
 def main() -> int:
+    try:
+        return _main()
+    except Exception as e:
+        if is_401(e):
+            print("ERRORE", e, file=sys.stderr)
+            print(PASS_HINT, file=sys.stderr)
+            return 1
+        raise
+
+
+def _main() -> int:
     ap = argparse.ArgumentParser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="MyArea Cartellino via API (niente browser).",
@@ -1360,6 +1389,8 @@ def main() -> int:
             client.apri_timesheet(args.year, args.month)
         except Exception as e:
             print("ERRORE", e, file=sys.stderr)
+            if is_401(e):
+                print(PASS_HINT, file=sys.stderr)
             return 1
         return 0
 
@@ -1368,6 +1399,8 @@ def main() -> int:
             client.init_mese(args.year, args.month)
         except Exception as e:
             print("ERRORE", e, file=sys.stderr)
+            if is_401(e):
+                print(PASS_HINT, file=sys.stderr)
             return 1
         return 0
 
@@ -1376,6 +1409,8 @@ def main() -> int:
             client.chiudi_timesheet(args.year, args.month)
         except Exception as e:
             print("ERRORE", e, file=sys.stderr)
+            if is_401(e):
+                print(PASS_HINT, file=sys.stderr)
             return 1
         return 0
 

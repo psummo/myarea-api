@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.8"
+__version__ = "0.1.9"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -1084,6 +1084,17 @@ def print_summary(data: dict) -> None:
             print("%s %s%s" % (j.get("code"), quando, extra))
 
 
+def print_piano_ferie(detail: dict, attivi: list) -> None:
+    attese = ore_attese(detail)
+    if not attese:
+        print("=== piano ferie ===\nnon disponibile: nessuna riga QUADRATURA ORE nel timesheet")
+        return
+    giorni = giorni_piano_ferie(attese, attivi)
+    print("=== piano ferie (%d) ===" % len(giorni))
+    for iso in giorni:
+        print("FERIE", label_giorno(iso))
+
+
 def print_quadratura(detail: dict) -> None:
     model = detail.get("model") or detail
     checks = model.get("checks") or []
@@ -1210,6 +1221,26 @@ def ore_init(ore_richieste: float, day_iso: str, attese: dict[str, float]) -> tu
     if attese.get(day_iso) == 0:
         return 0, "0 ore attese (piano ferie o festivo)"
     return ore_richieste, ""
+
+
+def giorni_piano_ferie(attese: dict[str, float], elenco: list) -> list[str]:
+    """Giorni del piano ferie annuale: feriali, non festivi, con 0 ore attese e
+    senza una richiesta (in attesa o approvata) che spieghi lo zero.
+    elenco: richieste con causale/dal/al. Lo SMWO non azzera le ore attese,
+    quindi non esclude il giorno."""
+    out = []
+    for iso, ore in sorted(attese.items()):
+        if ore != 0 or date.fromisoformat(iso).weekday() >= 5 or festivo_nazionale(iso):
+            continue
+        if any(
+            r.get("causale") != "SMWO"
+            and r.get("dal")
+            and r["dal"] <= iso <= (r.get("al") or r["dal"])
+            for r in elenco
+        ):
+            continue
+        out.append(iso)
+    return out
 
 
 def fasce_intorno(buchi: list, inizio: str, fine: str) -> list:
@@ -1572,6 +1603,13 @@ def _main() -> int:
         print(json.dumps(data, indent=2, ensure_ascii=False))
     else:
         print_summary(data)
+        # Il piano ferie annuale non è tra le richieste: si ricava dal timesheet.
+        try:
+            attivi = [r for r in client.flatten_requests(data) if r["stato"] in ("waiting", "approved")]
+            _, detail = client.open_timesheet(args.year, args.month)
+            print_piano_ferie(detail, attivi)
+        except Exception as e:
+            print("=== piano ferie ===\nnon disponibile:", e)
     return 0
 
 

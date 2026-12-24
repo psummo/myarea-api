@@ -53,7 +53,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def handle_crea(call: ServiceCall) -> None:
         store = hass.data[DOMAIN][entry.entry_id]["store"]
-        store.set_esito("crea v0.1.7 in corso", True)
+        store.set_esito("crea in corso", True)
         try:
             await _handle_crea(call, store)
         except Exception as err:

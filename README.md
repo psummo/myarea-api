@@ -28,7 +28,7 @@ Le due modalità sono indipendenti: non serve installarle entrambe.
 
 ## Installazione su Home Assistant (HACS)
 
-Integrazione `myarea` (versione 0.1.7), codice in `custom_components/myarea/`.
+Integrazione `myarea` (versione 0.1.9), codice in `custom_components/myarea/`.
 
 ### Installazione
 
@@ -52,6 +52,10 @@ Utente e password si cambiano da *Dispositivi e servizi > MyArea > ⋮ > Riconfi
   (stessa logica dei comandi dello script).
 - **Entità**: sensori con esito dell'ultima operazione, elenco richieste del mese e quadratura, più pulsanti,
   selettori e campi per inviare le richieste dalla dashboard.
+- **Piano ferie annuale**: MyArea non lo mette tra le richieste, quindi viene ricavato dal timesheet (giorni feriali
+  non festivi con 0 ore attese e senza una richiesta che lo spieghi). I giorni sono nell'attributo `ferie_piano` di
+  `sensor.myarea_elenco`; `sensor.myarea_oggi` dice com'è la giornata di oggi (`ferie (piano)`, le causali richieste,
+  `festivo`, `weekend` o `lavorativo`).
 
 ### Alternativa senza HACS: add-on installatore
 
@@ -69,7 +73,7 @@ Non usare insieme add-on e HACS: entrambi scrivono nella stessa cartella.
 
 ## Installazione standalone (script da terminale)
 
-Script Python `myarea_tm.py` (versione 0.1.6, `python3 myarea_tm.py --version`). Non richiede Home Assistant.
+Script Python `myarea_tm.py` (versione 0.1.9, `python3 myarea_tm.py --version`). Non richiede Home Assistant.
 
 ### Installazione
 
@@ -87,7 +91,7 @@ Il JWT viene salvato in `~/.cache/myarea_tm_token.json` (permessi 0600) e riusat
 
 | Comando | Cosa fa |
 |---|---|
-| *(nessun flag)* | riepilogo delle richieste del mese (`--json` per il dato grezzo) |
+| *(nessun flag)* | riepilogo delle richieste del mese e giorni del piano ferie annuale (`--json` per il dato grezzo) |
 | `--crea --causale SMWO\|ROL\|FERIE [--data ...] [--dalle HH:MM --alle HH:MM]` | crea la richiesta e scrive le ore |
 | `--cancella [--data ...] [--causale ...] [--ancheInAttesa]` | revoca le richieste e ripristina le ore |
 | `--ore N --data ...` | scrive solo le ore del timesheet, senza toccare le richieste |

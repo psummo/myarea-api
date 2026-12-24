@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import random
 import string
 import time
@@ -15,7 +16,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import aiohttp
 
-from .calendario import ore_attese, ore_init
+from .calendario import giorni_piano_ferie, ore_attese, ore_init
 from .const import (
     ANAG_ID,
     API,
@@ -28,6 +29,8 @@ from .const import (
     TMAPI,
     WWW,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class MyAreaAuthError(Exception):
@@ -608,6 +611,8 @@ class MyAreaApi:
         prev = first - timedelta(days=1)
         stamp = prev.strftime("%Y-%m-%dT23:00:00.000Z")
         quad = []
+        # None = timesheet non leggibile (diverso da "nessun giorno di ferie")
+        piano = None
         try:
             ts = await self.tmapi(
                 "timeSheet/GetTimeSheetId",
@@ -619,6 +624,9 @@ class MyAreaApi:
                 {"timesheetId": int(ts["model"]), "day": None},
                 module="timesheet",
             )
+            attese = ore_attese(detail)
+            if attese:
+                piano = giorni_piano_ferie(attese, elenco["waiting"] + elenco["approved"])
             model = detail.get("model") or {}
             for c in model.get("checks") or []:
                 if c.get("id") == 1 or "QUADRATURA" in str(c.get("name") or "").upper():
@@ -635,9 +643,15 @@ class MyAreaApi:
                                     "errori": "; ".join(str(x) for x in err) if err else "",
                                 }
                             )
-        except Exception:
-            pass
-        return {"elenco": elenco, "quadratura": quad, "year": year, "month": month}
+        except Exception as err:
+            _LOGGER.warning("Timesheet %02d/%s non letto: %s", month, year, err)
+        return {
+            "elenco": elenco,
+            "quadratura": quad,
+            "ferie_piano": piano,
+            "year": year,
+            "month": month,
+        }
 
     async def add_justification(
         self,

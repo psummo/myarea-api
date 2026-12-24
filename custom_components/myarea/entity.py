@@ -292,7 +292,7 @@ class MyAreaRun(ButtonEntity):
             )
         except Exception as err:
             import traceback
-            text = f"Errore v0.1.7: {err}\n{traceback.format_exc()[-400:]}"
+            text = f"Errore: {err}\n{traceback.format_exc()[-400:]}"
             self._store.set_esito(text, False)
             await hass.services.async_call(
                 "persistent_notification",

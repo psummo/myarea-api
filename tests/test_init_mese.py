@@ -74,6 +74,35 @@ class TestCalendario(unittest.TestCase):
         self.assertEqual(cal.ore_init(4, "2026-12-07", att)[0], 4)  # ROL a fascia
 
 
+PIANO = ["2026-12-%02d" % d for d in (21, 22, 23, 24, 28, 29, 30, 31)]
+
+
+class TestPianoFerie(unittest.TestCase):
+    def test_giorni(self):
+        for mod in (cal, myarea_tm):
+            att = mod.ore_attese(detail_dicembre())
+            self.assertEqual(mod.giorni_piano_ferie(att, []), PIANO)
+            # una FERIE richiesta spiega lo zero, uno SMWO no
+            ric = [{"causale": "FERIE", "dal": "2026-12-22", "al": "2026-12-23"},
+                   {"causale": "SMWO", "dal": "2026-12-24", "al": "2026-12-24"}]
+            self.assertEqual(
+                mod.giorni_piano_ferie(att, ric),
+                [g for g in PIANO if g not in ("2026-12-22", "2026-12-23")],
+            )
+
+    def test_stato_giorno(self):
+        data = {"year": 2026, "month": 12, "ferie_piano": PIANO, "elenco": {"approved": [
+            {"causale": "SMWO", "dal": "2026-12-07", "al": "2026-12-07", "fascia": "13:00-18:00"},
+            {"causale": "ROL", "dal": "2026-12-07", "al": "2026-12-07", "fascia": "09:00-13:00"}]}}
+        for giorno, atteso in (
+            ("2026-12-24", "ferie (piano)"), ("2026-12-25", "festivo"), ("2026-12-26", "festivo"),
+            ("2026-12-27", "weekend"), ("2026-12-15", "lavorativo"),
+            ("2026-12-07", "ROL 09:00-13:00, SMWO 13:00-18:00"), ("2027-01-04", None),
+        ):
+            self.assertEqual(cal.stato_giorno(data, giorno), atteso, giorno)
+        self.assertIsNone(cal.stato_giorno({**data, "ferie_piano": None}, "2026-12-15"))
+
+
 def lavorativi():
     return {"2026-12-%02d" % d for d in range(1, 32) if date(2026, 12, d).weekday() < 5}
 
@@ -101,6 +130,23 @@ class TestInitScript(unittest.TestCase):
 
 @unittest.skipIf(ha_api is None, "aiohttp non installato")
 class TestInitHA(unittest.TestCase):
+    def test_snapshot_piano_ferie(self):
+        api = ha_api.MyAreaApi.__new__(ha_api.MyAreaApi)
+        api.anag_id = 1
+        rotto = False
+
+        async def tmapi(path, payload, module="core"):
+            if path.endswith("GetMonthRequests"):
+                return RICHIESTE
+            if rotto:
+                raise RuntimeError("timesheet non disponibile")
+            return {"model": 99} if path.endswith("GetTimeSheetId") else detail_dicembre()
+
+        api.tmapi = tmapi
+        self.assertEqual(asyncio.run(api.snapshot(2026, 12))["ferie_piano"], PIANO)
+        rotto = True
+        self.assertIsNone(asyncio.run(api.snapshot(2026, 12))["ferie_piano"])
+
     def test_init_mese(self):
         api = ha_api.MyAreaApi.__new__(ha_api.MyAreaApi)
         scritte = {}

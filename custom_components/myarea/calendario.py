@@ -68,3 +68,49 @@ def ore_init(ore_richieste: float, day_iso: str, attese: dict[str, float]) -> tu
     if attese.get(day_iso) == 0:
         return 0, "0 ore attese (piano ferie o festivo)"
     return ore_richieste, ""
+
+
+def giorni_piano_ferie(attese: dict[str, float], elenco: list) -> list[str]:
+    """Giorni del piano ferie annuale: feriali, non festivi, con 0 ore attese e
+    senza una richiesta (in attesa o approvata) che spieghi lo zero.
+    elenco: richieste con causale/dal/al. Lo SMWO non azzera le ore attese,
+    quindi non esclude il giorno."""
+    out = []
+    for iso, ore in sorted(attese.items()):
+        if ore != 0 or date.fromisoformat(iso).weekday() >= 5 or festivo_nazionale(iso):
+            continue
+        if any(
+            r.get("causale") != "SMWO"
+            and r.get("dal")
+            and r["dal"] <= iso <= (r.get("al") or r["dal"])
+            for r in elenco
+        ):
+            continue
+        out.append(iso)
+    return out
+
+
+def stato_giorno(data: dict, day_iso: str) -> str | None:
+    """Situazione di un giorno nei dati del coordinator: "ferie (piano)", le
+    causali richieste (es. "ROL 09:00-13:00, SMWO 13:00-18:00"), "festivo",
+    "weekend" o "lavorativo". None se il timesheet non è leggibile e nessuna
+    richiesta copre il giorno, o se i dati sono di un altro mese."""
+    if (data.get("year"), data.get("month")) != (int(day_iso[:4]), int(day_iso[5:7])):
+        return None
+    piano = data.get("ferie_piano")
+    if day_iso in (piano or []):
+        return "ferie (piano)"
+    elenco = data.get("elenco") or {}
+    voci = [
+        (r.get("fascia") or "", r.get("causale") or "")
+        for stato in ("waiting", "approved")
+        for r in elenco.get(stato) or []
+        if r.get("dal") and r["dal"] <= day_iso <= (r.get("al") or r["dal"])
+    ]
+    if voci:
+        return ", ".join(f"{c} {f}".strip() for f, c in sorted(voci))
+    if festivo_nazionale(day_iso):
+        return "festivo"
+    if date.fromisoformat(day_iso).weekday() >= 5:
+        return "weekend"
+    return None if piano is None else "lavorativo"

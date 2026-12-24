@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from datetime import date
+
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .calendario import stato_giorno
 from .const import DOMAIN
 from .coordinator import MyAreaCoordinator
 from .entity import _device
@@ -18,7 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add: 
     store = hass.data[DOMAIN][entry.entry_id]["store"]
     store.selezione_entity = sel
     store.esito_entity = esi
-    async_add([MyAreaElenco(coord, entry), MyAreaQuadratura(coord, entry), sel, esi])
+    async_add([MyAreaElenco(coord, entry), MyAreaOggi(coord, entry), MyAreaQuadratura(coord, entry), sel, esi])
 
 
 class MyAreaElenco(CoordinatorEntity[MyAreaCoordinator], SensorEntity):
@@ -39,7 +42,9 @@ class MyAreaElenco(CoordinatorEntity[MyAreaCoordinator], SensorEntity):
         w = len(el.get("waiting") or [])
         a = len(el.get("approved") or [])
         r = len(el.get("revoked") or [])
-        return f"{w} attesa, {a} approvate, {r} revocate"
+        text = f"{w} attesa, {a} approvate, {r} revocate"
+        p = len(data.get("ferie_piano") or [])
+        return f"{text}, {p} ferie da piano" if p else text
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -49,9 +54,34 @@ class MyAreaElenco(CoordinatorEntity[MyAreaCoordinator], SensorEntity):
             "approved": el.get("approved") or [],
             "revoked": el.get("revoked") or [],
             "rejected": el.get("rejected") or [],
+            "ferie_piano": (self.coordinator.data or {}).get("ferie_piano"),
             "month": (self.coordinator.data or {}).get("month"),
             "year": (self.coordinator.data or {}).get("year"),
         }
+
+
+class MyAreaOggi(CoordinatorEntity[MyAreaCoordinator], SensorEntity):
+    """Situazione di oggi: piano ferie, richiesta, festivo, weekend o lavorativo."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Oggi"
+    _attr_icon = "mdi:calendar-today"
+
+    def __init__(self, coordinator: MyAreaCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_oggi"
+        self._attr_device_info = _device(entry)
+        self.entity_id = "sensor.myarea_oggi"
+
+    @property
+    def native_value(self) -> str | None:
+        return stato_giorno(self.coordinator.data or {}, date.today().isoformat())
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        piano = (self.coordinator.data or {}).get("ferie_piano")
+        oggi = date.today().isoformat()
+        return {"giorno": oggi, "ferie_piano": None if piano is None else oggi in piano}
 
 
 class MyAreaQuadratura(CoordinatorEntity[MyAreaCoordinator], SensorEntity):

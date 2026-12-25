@@ -15,6 +15,8 @@ class MyAreaCoordinator(DataUpdateCoordinator[dict]):
     def __init__(self, hass: HomeAssistant, api: MyAreaApi) -> None:
         super().__init__(hass, logger=logging.getLogger(__name__), name=DOMAIN, update_interval=None)
         self.api = api
+        # giorni lavorati da completare (myarea.lavorato), riempito dal setup
+        self.lavorati: list[dict] = []
 
     async def _async_update_data(self) -> dict:
         today = date.today()

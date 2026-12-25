@@ -75,7 +75,7 @@ class RifaiFerie(unittest.TestCase):
 
     VOLUTI = ["2026-12-%02d" % d for d in (23, 24, 28, 29, 30, 31)]
 
-    def esegui(self, blocchi, voluti=None, revoca_in_attesa=False, conferma=True, prova=False, **extra):
+    def esegui(self, blocchi, voluti=None, lavorati=None, smwo=False, revoca_in_attesa=False, conferma=True, prova=False, **extra):
         c = myarea_tm.MyArea()
         blocchi = {b: dict(voce(fromDate=b[0], toDate=b[1], dayJustifId=i), **extra)
                    for i, b in enumerate(blocchi, 1)}
@@ -99,12 +99,13 @@ class RifaiFerie(unittest.TestCase):
             month_requests=lambda y, m: {"model": {}},
             justif_id=lambda *a: 1,
             justification_details=lambda *a: {"model": {"approvers": [{"idApprover": 5}]}},
-            add_justification=lambda cau, d, approver=None: creati.append(d),
+            add_justification=lambda cau, d, approver=None, al=None: creati.extend(
+                "2026-12-%02d" % x if cau == "FERIE" else cau for x in range(int(d[8:]), int((al or d)[8:]) + 1)),
             open_timesheet=lambda y, m: (1, {}),
             extract_order=lambda d: {},
             set_hours_if_needed=lambda t, det, d, h, o: ore.append((d, h)),
         ):
-            ok = c.rifai_ferie(2026, 12, voluti or self.VOLUTI, prova=prova, conferma=lambda: conferma)
+            ok = c.rifai_ferie(2026, 12, voluti or self.VOLUTI, lavorati=lavorati, smwo=smwo, prova=prova, conferma=lambda: conferma)
         return ok, tolti, creati, ore
 
     B1 = ("2026-12-21", "2026-12-24")
@@ -116,6 +117,17 @@ class RifaiFerie(unittest.TestCase):
         self.assertEqual(tolti, [self.B1])
         self.assertEqual(creati, ["2026-12-23", "2026-12-24"])
         self.assertEqual(ore, [("2026-12-23", 0), ("2026-12-24", 0)])
+
+    def test_lavorati(self):
+        ok, tolti, creati, ore = self.esegui([self.B1, self.B2], lavorati=["2026-12-21", "2026-12-22"])
+        self.assertTrue(ok)
+        self.assertEqual(tolti, [self.B1])
+        self.assertEqual(creati, ["2026-12-23", "2026-12-24"])
+        self.assertEqual(ore, [("2026-12-23", 0), ("2026-12-24", 0), ("2026-12-21", 8), ("2026-12-22", 8)])
+        ok, tolti, creati, ore = self.esegui([self.B2], lavorati=["2026-12-18"], smwo=True)
+        self.assertEqual((ok, tolti, creati, ore), (True, [], ["SMWO"], [("2026-12-18", 8)]))
+        ok, tolti, creati, ore = self.esegui([self.B1], lavorati=["2026-12-21"], prova=True)
+        self.assertEqual((ok, tolti, creati, ore), (True, [], [], []))
 
     def test_blocco_non_elencato_resta(self):
         ok, tolti, creati, _ = self.esegui([self.B1, self.B2], voluti=["2026-12-23", "2026-12-24"])

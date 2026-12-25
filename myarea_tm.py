@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.12"
+__version__ = "0.1.13"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -636,6 +636,7 @@ class MyArea:
         approver: int | None = DEFAULT_APPROVER,
         dalle: str | None = None,
         alle: str | None = None,
+        al: str | None = None,
     ) -> dict:
         jid = self.justif_id(causale, day_iso)
         intera = not (dalle and alle)
@@ -647,11 +648,11 @@ class MyArea:
             "selectedDay": day_iso,
             "timeSlot": 1 if intera else 0,
             "fromDay": day_iso,
-            "toDay": day_iso,
+            "toDay": al or day_iso,
             "fromTime": None if intera else "2000-01-31T%s:00.000Z" % _hhmm_to_utc(dalle),
             "toTime": None if intera else "2000-01-31T%s:00.000Z" % _hhmm_to_utc(alle),
         }
-        print("[+] AddJustification", causale, day_iso, "intera" if intera else "%s-%s" % (dalle, alle))
+        print("[+] AddJustification", causale, day_iso, "- " + al if al and al != day_iso else "", "intera" if intera else "%s-%s" % (dalle, alle))
         return self.tmapi("managerequests/AddJustification", body)
 
     def delete_request(self, id_request: int) -> dict:
@@ -735,11 +736,53 @@ class MyArea:
         print("[+]", day_iso, path, "ok")
         return True
 
-    def rifai_ferie(self, year: int, month: int, voluti: list, prova: bool = False, conferma=None) -> bool:
+    def _giorno_lavorato(self, year: int, month: int, day: str, smwo: bool) -> None:
+        """Toglie dal giorno FERIE in attesa e ROL intero, aggiunge lo SMWO se
+        manca e scrive 8 ore (meno l'eventuale ROL a fascia)."""
+        from math import ceil
+
+        attive = [
+            t for t in self.covering(self.flatten_requests(self.month_requests(year, month)), day, None)
+            if t["stato"] in ("waiting", "approved")
+        ]
+        via = [
+            t for t in attive if t["dal"] == t["al"] and (
+                (t["causale"] == "FERIE" and t["stato"] == "waiting")
+                or (t["causale"] == "ROL" and t["intera"])
+            )
+        ]
+        self.drop_requests(via)
+        rol = [t for t in attive if t["causale"] == "ROL" and not t["intera"]]
+        minuti = 0
+        for t in rol:
+            (h0, m0), (h1, m1) = (map(int, t[k].split(":")) for k in ("dalle", "alle"))
+            minuti += max(h1 * 60 + m1 - h0 * 60 - m0, 0)
+        if smwo and rol:
+            print("[!]", day, "c'è un ROL a fascia: per lo SMWO intorno usa --crea --causale SMWO --data", int(day[8:]))
+        elif smwo and not any(t["causale"] == "SMWO" for t in attive):
+            det = self.justification_details(self.justif_id("SMWO", day), day)
+            apps = (det.get("model") or {}).get("approvers") or []
+            approver = apps[0].get("idApprover") if apps else DEFAULT_APPROVER
+            if approver is None:
+                raise RuntimeError("Nessun approvatore trovato per SMWO: imposta MYAREA_APPROVER")
+            self.add_justification("SMWO", day, approver=approver)
+        tsid, detail = self.open_timesheet(year, month)
+        self.set_hours_if_needed(
+            tsid, detail, day, max(8 - int(ceil(minuti / 60.0)), 0), self.extract_order(detail)
+        )
+
+    def rifai_ferie(
+        self, year: int, month: int, voluti: list, prova: bool = False, conferma=None,
+        lavorati: list | None = None, smwo: bool = False,
+    ) -> bool:
         """Toglie per intero i blocchi FERIE del mese che contengono sia giorni
         voluti sia giorni non voluti e ricrea i giorni voluti che restano
         scoperti. Tutti gli altri blocchi restano come sono. Si può rilanciare: riparte da ciò che
-        manca. Prima di modificare chiama conferma()."""
+        manca. Prima di modificare chiama conferma().
+
+        Con lavorati (al posto di voluti) i giorni da tenere si ricavano dai
+        blocchi: 21-24 con 21 e 22 lavorati diventa 23-24. I giorni lavorati
+        tornano a 8 ore, con SMWO se smwo."""
         import calendar
 
         fine = calendar.monthrange(year, month)[1]
@@ -751,10 +794,16 @@ class MyArea:
         for day in giorni:
             for v in voci_ferie(self.day_justifications(day)):
                 blocchi.setdefault(blocco_ferie(v), []).append((day, v))
+        lavorati = lavorati or []
+        if lavorati:
+            voluti = sorted({
+                d for righe in blocchi.values() if any(x in lavorati for x, _ in righe)
+                for d, _ in righe if d not in lavorati and not festivo_nazionale(d)
+            })
         print("=== FERIE nel mese (%d blocchi) ===" % len(blocchi))
         via, problemi = [], []
         for (dal, al), righe in sorted(blocchi.items()):
-            tocca = any(d in voluti for d, _ in righe)
+            tocca = any(d in (lavorati or voluti) for d, _ in righe)
             extra = [d for d, _ in righe if d not in voluti and not festivo_nazionale(d)]
             print("Blocco dal %s al %s (%s): %s" % (
                 dal, al, righe[0][1].get("origin") or "origine sconosciuta",
@@ -791,10 +840,12 @@ class MyArea:
         ]
         print("Tolgo:", ", ".join("%s - %s" % b for b in via) or "nulla")
         print("Ricreo:", ", ".join(label_giorno(d) for d in da_creare) or "nulla")
+        if lavorati:
+            print("Lavorati (8 ore%s):" % (" e SMWO" if smwo else ""), ", ".join(label_giorno(d) for d in lavorati))
         if prova:
             print("[prova] nessuna modifica fatta")
             return True
-        if not via and not da_creare:
+        if not via and not da_creare and not lavorati:
             return True
         if conferma and not conferma():
             print("Annullato, nessuna modifica fatta")
@@ -813,17 +864,25 @@ class MyArea:
         ancora = [d for b in via for d, _ in blocchi[b] if voci_ferie(self.day_justifications(d))]
         if ancora:
             print("[-] FERIE ancora presenti su", ", ".join(ancora))
-            print("    La revoca attende l'approvazione: quando è approvata rilancia lo stesso comando.")
+            print("    La revoca attende l'approvazione. Quando è approvata lancia:")
+            if voluti:
+                print("    python3 myarea_tm.py --rifai-ferie --data", ",".join(str(int(d[8:])) for d in voluti))
+            if lavorati:
+                print("    python3 myarea_tm.py --lavorato --data", ",".join(str(int(d[8:])) for d in lavorati)
+                      + (" --smwo" if smwo else ""))
             return False
-        for d in da_creare:
+        for d, al in sequenze(da_creare):
             det = self.justification_details(self.justif_id("FERIE", d), d)
             apps = (det.get("model") or {}).get("approvers") or []
             approver = apps[0].get("idApprover") if apps else DEFAULT_APPROVER
             if approver is None:
                 raise RuntimeError("Nessun approvatore trovato per FERIE: imposta MYAREA_APPROVER")
-            self.add_justification("FERIE", d, approver=approver)
+            self.add_justification("FERIE", d, approver=approver, al=al)
+        for d in da_creare:
             tsid, detail = self.open_timesheet(year, month)
             self.set_hours_if_needed(tsid, detail, d, 0, self.extract_order(detail))
+        for d in lavorati:
+            self._giorno_lavorato(year, month, d, smwo)
         print("[+] fatto")
         return True
 
@@ -1139,6 +1198,18 @@ def voci_ferie(voci: list) -> list:
         v for v in voci
         if "FERIE" in ("%s %s %s" % (v.get("code"), v.get("name"), v.get("description"))).upper()
     ]
+
+
+def sequenze(giorni: list) -> list:
+    """Raggruppa i giorni consecutivi: 23, 24, 28 -> (23, 24), (28, 28)."""
+    out: list = []
+    for g in sorted(giorni):
+        d = datetime.strptime(g, "%Y-%m-%d")
+        if out and d - datetime.strptime(out[-1][1], "%Y-%m-%d") == timedelta(days=1):
+            out[-1] = (out[-1][0], g)
+        else:
+            out.append((g, g))
+    return out
 
 
 def blocco_ferie(v: dict) -> tuple:
@@ -1551,6 +1622,12 @@ def _main() -> int:
         help="toglie la FERIE dai giorni di --data, anche se viene dal piano ferie annuale (non cambia le ore)",
     )
     ap.add_argument(
+        "--lavorato",
+        action="store_true",
+        help="i giorni di --data sono stati lavorati: li toglie dalle ferie, anche del piano annuale, rifà il blocco con i giorni rimasti e mette 8 ore (chiede conferma)",
+    )
+    ap.add_argument("--smwo", action="store_true", help="con --lavorato: da casa, aggiunge lo SMWO se manca")
+    ap.add_argument(
         "--rifai-ferie",
         action="store_true",
         help="rifà le ferie del mese corrente: toglie i blocchi che contengono giorni di --data insieme ad altri giorni e ricrea solo quelli di --data; gli altri blocchi non cambiano (chiede conferma)",
@@ -1558,11 +1635,13 @@ def _main() -> int:
     ap.add_argument(
         "--prova",
         action="store_true",
-        help="con --togli-ferie o --rifai-ferie: mostra cosa farebbe, senza modificare nulla",
+        help="con --lavorato, --togli-ferie o --rifai-ferie: mostra cosa farebbe, senza modificare nulla",
     )
     args = ap.parse_args()
-    if args.prova and not (args.togli_ferie or args.rifai_ferie):
-        ap.error("--prova vale solo con --togli-ferie o --rifai-ferie")
+    if args.prova and not (args.togli_ferie or args.rifai_ferie or args.lavorato):
+        ap.error("--prova vale solo con --lavorato, --togli-ferie o --rifai-ferie")
+    if args.smwo and not args.lavorato:
+        ap.error("--smwo vale solo con --lavorato")
     global VERBOSE
     VERBOSE = bool(args.verbose)
     now = datetime.now()
@@ -1655,17 +1734,18 @@ def _main() -> int:
             print("[+] fatto", day, "ore richieste", args.ore, "- ora nel timesheet:", client.hours_for_day(detail, day))
         return 0
 
-    if args.rifai_ferie:
+    if args.rifai_ferie or args.lavorato:
         if not args.data:
-            print("Serve --data con i giorni di ferie da tenere nel blocco (es. 23,24)", file=sys.stderr)
+            print("Serve --data: con --lavorato i giorni lavorati, con --rifai-ferie quelli da tenere", file=sys.stderr)
             return 1
         try:
-            voluti = giorni_da_spec(args.data)
+            giorni = giorni_da_spec(args.data)
             year, month = now.year, now.month
             if not args.prova:
                 client.assert_timesheet_aperto(year, month)
             ok = client.rifai_ferie(
-                year, month, voluti, prova=args.prova,
+                year, month, [] if args.lavorato else giorni, prova=args.prova,
+                lavorati=giorni if args.lavorato else None, smwo=args.smwo,
                 conferma=lambda: input("Scrivi SI per procedere: ").strip().upper() == "SI",
             )
         except Exception as e:

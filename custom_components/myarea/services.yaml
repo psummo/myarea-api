@@ -66,3 +66,23 @@ apri:
 init_mese:
   name: Init mese
   description: SaveVisit, apre, commessa precedente, 8h sui giorni lavorativi
+
+lavorato:
+  name: Ho lavorato in un giorno di ferie
+  description: >-
+    Basta indicare i giorni lavorati: li toglie dalle ferie (anche del piano annuale), rifà da solo il blocco con
+    i giorni rimasti e mette 8 ore. Se il timesheet è chiuso o la revoca va approvata, completa da solo più tardi. L'esito arriva con
+    l'evento myarea_lavorato.
+  fields:
+    giorno:
+      name: Giorni lavorati (separati da virgola)
+      required: true
+      example: "2026-12-21,2026-12-22"
+      selector:
+        text:
+    smwo:
+      name: Da casa (SMWO)
+      required: false
+      default: false
+      selector:
+        boolean:

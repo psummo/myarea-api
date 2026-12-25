@@ -659,6 +659,7 @@ class MyAreaApi:
         day: str,
         dalle: str | None = None,
         alle: str | None = None,
+        al: str | None = None,
     ) -> dict:
         jid = JUSTIF[causale.upper()]
         det = await self.tmapi(
@@ -684,11 +685,34 @@ class MyAreaApi:
             "selectedDay": day,
             "timeSlot": 1 if intera else 0,
             "fromDay": day,
-            "toDay": day,
+            "toDay": al or day,
             "fromTime": None if intera else f"2000-01-31T{_hhmm_to_utc(dalle)}:00.000Z",
             "toTime": None if intera else f"2000-01-31T{_hhmm_to_utc(alle)}:00.000Z",
         }
         return await self.tmapi("managerequests/AddJustification", body)
+
+    async def day_justifications(self, day: str) -> list:
+        """Giustificativi del giorno, compresi quelli del piano ferie annuale."""
+        data = await self.tmapi(
+            "daily/getDayJustifications",
+            {"date": day + "T00:00:00.000Z", "selectedPersonId": None, "isLoan": False},
+        )
+        return (data.get("model") or {}).get("justifications") or []
+
+    async def togli_giustificativo(self, day: str, voce: dict) -> None:
+        azione = "DeleteJustification" if voce.get("delete") else "RevokeJustification"
+        out = await self.tmapi(
+            f"managerequests/{azione}",
+            {
+                "dayJustifId": voce["dayJustifId"],
+                "selectedDay": day + "T00:00:00.000Z",
+                "selectedPersonId": None,
+                "isLoan": False,
+            },
+        )
+        model = out.get("model") or {}
+        if not model.get("result"):
+            raise RuntimeError(f"ferie del {day} non tolte: {model.get('message') or model}")
 
     async def delete_or_revoke(self, id_request: int, waiting: bool) -> dict:
         path = "managerequests/DeleteRequest" if waiting else "managerequests/RevokeRequest"

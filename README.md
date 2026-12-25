@@ -50,6 +50,12 @@ Utente e password si cambiano da *Dispositivi e servizi > MyArea > ⋮ > Riconfi
 
 - **Servizi**: `myarea.crea`, `myarea.cancella`, `myarea.chiudi`, `myarea.apri`, `myarea.init_mese`
   (stessa logica dei comandi dello script).
+- **Ho lavorato in un giorno di ferie**: `myarea.lavorato` con i soli giorni lavorati (`giorno:
+  "2026-12-21,2026-12-22"`, `smwo: true` se da casa) li toglie dalle ferie, anche del piano annuale, rifà il blocco con
+  i giorni rimasti e mette 8 ore. Se il timesheet è chiuso o la
+  revoca va approvata, riprova da solo alle 8:15, alle 17:25 e dopo `myarea.apri`. L'esito arriva con l'evento
+  `myarea_lavorato` (`giorno`, `smwo`, `stato`: `ok`/`attesa`/`errore`, `testo`); i giorni
+  ancora da completare sono in `lavorato_in_attesa` di `sensor.myarea_elenco`.
 - **Entità**: sensori con esito dell'ultima operazione, elenco richieste del mese e quadratura, più pulsanti,
   selettori e campi per inviare le richieste dalla dashboard.
 - **Piano ferie annuale**: MyArea non lo mette tra le richieste, quindi viene ricavato dal timesheet (giorni feriali
@@ -95,6 +101,7 @@ Il JWT viene salvato in `~/.cache/myarea_tm_token.json` (permessi 0600) e riusat
 | `--crea --causale SMWO\|ROL\|FERIE [--data ...] [--dalle HH:MM --alle HH:MM]` | crea la richiesta e scrive le ore |
 | `--cancella [--data ...] [--causale ...] [--ancheInAttesa]` | revoca le richieste e ripristina le ore |
 | `--togli-ferie --data ... [--prova]` | toglie la FERIE dai giorni indicati, anche se viene dal piano ferie annuale; con `--prova` mostra solo cosa farebbe. Non cambia le ore |
+| `--lavorato --data ... [--smwo] [--prova]` | "in questi giorni ho lavorato": li toglie dalle ferie, anche del piano annuale, e rifà il blocco con i giorni rimasti (21-24 con `--data 21,22` diventa 23-24), poi mette 8 ore. `--smwo` se da casa. Chiede conferma; con `--prova` mostra solo cosa farebbe |
 | `--rifai-ferie --data ... [--prova]` | rifà un blocco di ferie del mese corrente: con `--data` si danno i giorni da tenere. Il blocco che li contiene insieme ad altri giorni viene tolto per intero e ricreato solo con quelli; gli altri blocchi non cambiano. Chiede conferma; con `--prova` mostra solo i blocchi e cosa farebbe |
 | `--ore N --data ...` | scrive solo le ore del timesheet, senza toccare le richieste |
 | `--quadratura` | dettagli del timesheet e anomalie del mese |

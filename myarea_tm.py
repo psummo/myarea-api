@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.10"
+__version__ = "0.1.11"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -692,10 +692,7 @@ class MyArea:
                 "|", str(v.get("fromDate") or "")[:10], str(v.get("toDate") or "")[:10],
                 "| elimina:", bool(v.get("delete")), "revoca:", bool(v.get("revoke")),
             )
-        ferie = [
-            v for v in voci
-            if "FERIE" in ("%s %s %s" % (v.get("code"), v.get("name"), v.get("description"))).upper()
-        ]
+        ferie = voci_ferie(voci)
         if not ferie:
             print("[-]", day_iso, "nessuna FERIE sul giorno")
             return False
@@ -703,19 +700,15 @@ class MyArea:
             print("[-]", day_iso, "più voci FERIE sul giorno, non tocco nulla")
             return False
         v = ferie[0]
-        dal = str(v.get("fromDate") or "")[:10]
-        al = str(v.get("toDate") or v.get("fromDate") or "")[:10]
+        dal, al = blocco_ferie(v)
         if (dal, al) != (day_iso, day_iso):
             print("[-]", day_iso, "la FERIE va dal", dal, "al", al, "- toglierla cambierebbe altri giorni, non la tocco")
             return False
         if v.get("revokeWaiting"):
             print("[-]", day_iso, "revoca già richiesta, in attesa di approvazione")
             return False
-        if v.get("delete"):
-            path = "managerequests/DeleteJustification"
-        elif v.get("revoke"):
-            path = "managerequests/RevokeJustification"
-        else:
+        path = chiamata_togli(v)
+        if not path:
             print("[-]", day_iso, "MyArea non permette di togliere questa FERIE: serve chi approva")
             return False
         if v.get("dayJustifId") is None:
@@ -724,6 +717,9 @@ class MyArea:
         if prova:
             print("[prova]", day_iso, "chiamerei", path)
             return True
+        return self._togli_voce(day_iso, v, path)
+
+    def _togli_voce(self, day_iso: str, v: dict, path: str) -> bool:
         out = self.tmapi(
             path,
             {
@@ -737,6 +733,97 @@ class MyArea:
             print("[-]", day_iso, "MyArea ha rifiutato:", out.get("message") or out)
             return False
         print("[+]", day_iso, path, "ok")
+        return True
+
+    def rifai_ferie(self, year: int, month: int, voluti: list, prova: bool = False, conferma=None) -> bool:
+        """Toglie per intero i blocchi FERIE del mese che contengono giorni non
+        voluti e ricrea i giorni voluti che restano scoperti. I blocchi con soli
+        giorni voluti restano come sono. Si può rilanciare: riparte da ciò che
+        manca. Prima di modificare chiama conferma()."""
+        import calendar
+
+        fine = calendar.monthrange(year, month)[1]
+        giorni = giorni_lavorativi(
+            "%04d-%02d-01" % (year, month), "%04d-%02d-%02d" % (year, month, fine)
+        )
+        print("[+] leggo i giustificativi del mese (%d giorni)" % len(giorni))
+        blocchi: dict = {}
+        for day in giorni:
+            for v in voci_ferie(self.day_justifications(day)):
+                blocchi.setdefault(blocco_ferie(v), []).append((day, v))
+        print("=== FERIE nel mese (%d blocchi) ===" % len(blocchi))
+        via, problemi = [], []
+        for (dal, al), righe in sorted(blocchi.items()):
+            extra = [d for d, _ in righe if d not in voluti and not festivo_nazionale(d)]
+            print("Blocco dal %s al %s (%s): %s" % (
+                dal, al, righe[0][1].get("origin") or "origine sconosciuta",
+                "DA TOGLIERE" if extra else "resta com'è",
+            ))
+            for d, v in righe:
+                print("  ", label_giorno(d), "| id", v.get("dayJustifId"),
+                      "| elimina:", bool(v.get("delete")), "revoca:", bool(v.get("revoke")),
+                      "| revoca in attesa" if v.get("revokeWaiting") else "")
+            if not extra:
+                continue
+            via.append((dal, al))
+            pref = "%04d-%02d-" % (year, month)
+            if not (dal.startswith(pref) and al.startswith(pref)):
+                problemi.append("il blocco %s - %s tocca altri mesi" % (dal, al))
+            for d, v in righe:
+                if v.get("revokeWaiting"):
+                    problemi.append("%s: revoca già richiesta, in attesa di approvazione" % d)
+                elif not chiamata_togli(v) or v.get("dayJustifId") is None:
+                    problemi.append("%s: MyArea non permette di togliere questa FERIE" % d)
+        if problemi:
+            print("[-] Non modifico nulla:")
+            for x in problemi:
+                print("   ", x)
+            return False
+        resta = {d for b, righe in blocchi.items() if b not in via for d, _ in righe}
+        richieste = [
+            t for t in self.flatten_requests(self.month_requests(year, month))
+            if t["stato"] in ("waiting", "approved") and t["causale"] == "FERIE"
+            and not any((t["dal"], t["al"]) == b for b in via)
+        ]
+        da_creare = [
+            d for d in voluti if d not in resta and not self.covering(richieste, d, "FERIE")
+        ]
+        print("Tolgo:", ", ".join("%s - %s" % b for b in via) or "nulla")
+        print("Ricreo:", ", ".join(label_giorno(d) for d in da_creare) or "nulla")
+        if prova:
+            print("[prova] nessuna modifica fatta")
+            return True
+        if not via and not da_creare:
+            return True
+        if conferma and not conferma():
+            print("Annullato, nessuna modifica fatta")
+            return False
+        # Il giorno si rilegge prima di ogni chiamata: togliere una voce può far
+        # sparire tutto il blocco.
+        for b in via:
+            for d, _ in blocchi[b]:
+                for v in voci_ferie(self.day_justifications(d)):
+                    path = chiamata_togli(v)
+                    if blocco_ferie(v) != b or v.get("revokeWaiting"):
+                        continue
+                    if not path or not self._togli_voce(d, v, path):
+                        print("[-] mi fermo: blocco non tolto del tutto, nessun giorno ricreato")
+                        return False
+        ancora = [d for b in via for d, _ in blocchi[b] if voci_ferie(self.day_justifications(d))]
+        if ancora:
+            print("[-] FERIE ancora presenti su", ", ".join(ancora))
+            print("    La revoca attende l'approvazione: quando è approvata rilancia lo stesso comando.")
+            return False
+        for d in da_creare:
+            det = self.justification_details(self.justif_id("FERIE", d), d)
+            apps = (det.get("model") or {}).get("approvers") or []
+            approver = apps[0].get("idApprover") if apps else DEFAULT_APPROVER
+            if approver is None:
+                raise RuntimeError("Nessun approvatore trovato per FERIE: imposta MYAREA_APPROVER")
+            self.add_justification("FERIE", d, approver=approver)
+            tsid, detail = self.open_timesheet(year, month)
+            self.set_hours_if_needed(tsid, detail, d, 0, self.extract_order(detail))
+        print("[+] fatto")
         return True
 
     def save_visit(self) -> None:
@@ -1044,6 +1131,26 @@ def _hhmm_to_utc(hhmm: str) -> str:
 
 
 NOMI_GIORNO = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
+
+
+def voci_ferie(voci: list) -> list:
+    return [
+        v for v in voci
+        if "FERIE" in ("%s %s %s" % (v.get("code"), v.get("name"), v.get("description"))).upper()
+    ]
+
+
+def blocco_ferie(v: dict) -> tuple:
+    dal = str(v.get("fromDate") or "")[:10]
+    return dal, str(v.get("toDate") or "")[:10] or dal
+
+
+def chiamata_togli(v: dict) -> str | None:
+    if v.get("delete"):
+        return "managerequests/DeleteJustification"
+    if v.get("revoke"):
+        return "managerequests/RevokeJustification"
+    return None
 
 
 def label_giorno(iso: str) -> str:
@@ -1443,13 +1550,18 @@ def _main() -> int:
         help="toglie la FERIE dai giorni di --data, anche se viene dal piano ferie annuale (non cambia le ore)",
     )
     ap.add_argument(
+        "--rifai-ferie",
+        action="store_true",
+        help="rifà le ferie del mese corrente: toglie i blocchi con giorni non elencati in --data e ricrea quelli elencati (chiede conferma)",
+    )
+    ap.add_argument(
         "--prova",
         action="store_true",
-        help="con --togli-ferie: mostra cosa farebbe, senza modificare nulla",
+        help="con --togli-ferie o --rifai-ferie: mostra cosa farebbe, senza modificare nulla",
     )
     args = ap.parse_args()
-    if args.prova and not args.togli_ferie:
-        ap.error("--prova vale solo con --togli-ferie")
+    if args.prova and not (args.togli_ferie or args.rifai_ferie):
+        ap.error("--prova vale solo con --togli-ferie o --rifai-ferie")
     global VERBOSE
     VERBOSE = bool(args.verbose)
     now = datetime.now()
@@ -1541,6 +1653,26 @@ def _main() -> int:
             tsid, detail = client.open_timesheet(year, month)
             print("[+] fatto", day, "ore richieste", args.ore, "- ora nel timesheet:", client.hours_for_day(detail, day))
         return 0
+
+    if args.rifai_ferie:
+        if not args.data:
+            print("Serve --data con i giorni di ferie voluti (es. 23,24,28-31)", file=sys.stderr)
+            return 1
+        try:
+            voluti = giorni_da_spec(args.data)
+            year, month = now.year, now.month
+            if not args.prova:
+                client.assert_timesheet_aperto(year, month)
+            ok = client.rifai_ferie(
+                year, month, voluti, prova=args.prova,
+                conferma=lambda: input("Scrivi SI per procedere: ").strip().upper() == "SI",
+            )
+        except Exception as e:
+            print("ERRORE", e, file=sys.stderr)
+            if is_401(e):
+                print(PASS_HINT, file=sys.stderr)
+            return 1
+        return 0 if ok else 1
 
     if args.togli_ferie:
         if not args.data:

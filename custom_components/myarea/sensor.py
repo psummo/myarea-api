@@ -55,7 +55,7 @@ class MyAreaElenco(CoordinatorEntity[MyAreaCoordinator], SensorEntity):
             "revoked": el.get("revoked") or [],
             "rejected": el.get("rejected") or [],
             "ferie_piano": (self.coordinator.data or {}).get("ferie_piano"),
-            "lavorato_in_attesa": [v["giorno"] for v in self.coordinator.lavorati],
+            "ferie_da_togliere": [v["giorno"] for v in self.coordinator.ferie_da_togliere],
             "month": (self.coordinator.data or {}).get("month"),
             "year": (self.coordinator.data or {}).get("year"),
         }

@@ -1,8 +1,8 @@
-"""Giorno di ferie in cui invece si è lavorato (senza dipendenze da HA).
+"""Annulla un giorno di ferie, o lo sostituisce con SMWO (senza dipendenze da HA).
 
 MyArea non permette di togliere un solo giorno da un blocco di ferie: si toglie
 tutto il blocco e si ricreano gli altri giorni. Tra un passo e l'altro può
-servire aspettare (timesheet chiuso, revoca da approvare), quindi ogni conferma
+servire aspettare (timesheet chiuso, revoca da approvare), quindi ogni richiesta
 è una "voce" salvata su disco che si riprende da dove era rimasta:
 
 {"giorno": "2026-12-21", "smwo": True, "da_ricreare": ["2026-12-23", ...]}
@@ -48,8 +48,8 @@ def giorni_feriali(dal: str, al: str) -> list[str]:
 
 
 def aggiungi_voce(voci: list[dict], giorno: str, smwo: bool) -> dict:
-    """Registra la conferma. Una seconda conferma sullo stesso giorno aggiorna
-    la prima; un giorno lavorato non va più ricreato dalle altre voci."""
+    """Registra la richiesta. Una seconda sullo stesso giorno aggiorna la prima;
+    un giorno annullato non va più ricreato dalle altre voci."""
     for v in voci:
         if giorno in v["da_ricreare"]:
             v["da_ricreare"].remove(giorno)
@@ -140,8 +140,8 @@ async def avanza(
 
 
 def _da_ricreare(voce: dict, voci: list[dict], giorni) -> None:
-    lavorati = {v["giorno"] for v in voci}
-    voce["da_ricreare"] = sorted((set(voce["da_ricreare"]) | set(giorni)) - lavorati)
+    annullati = {v["giorno"] for v in voci}
+    voce["da_ricreare"] = sorted((set(voce["da_ricreare"]) | set(giorni)) - annullati)
 
 
 def _nel_mese(b: tuple[str, str], giorno: str) -> None:
@@ -150,7 +150,7 @@ def _nel_mese(b: tuple[str, str], giorno: str) -> None:
 
 
 async def _togli_richieste(api, voce, voci, elenco, salva) -> None:
-    """Richieste normali sul giorno lavorato: FERIE in attesa e ROL intero. Le
+    """Richieste normali sul giorno: FERIE in attesa e ROL intero. Le
     FERIE approvate sono tra i giustificativi e passano da _togli_blocco."""
     giorno = voce["giorno"]
     for stato in ("waiting", "approved"):

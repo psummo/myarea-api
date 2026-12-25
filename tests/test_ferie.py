@@ -1,4 +1,4 @@
-"""Test di myarea.lavorato. python3 -m unittest discover -s tests"""
+"""Test di ferie annullate o sostituite (HA). python3 -m unittest discover -s tests"""
 
 import asyncio
 import importlib
@@ -14,7 +14,7 @@ if "myarea_ha" not in sys.modules:
     _pkg = types.ModuleType("myarea_ha")
     _pkg.__path__ = [os.path.join(ROOT, "custom_components", "myarea")]
     sys.modules["myarea_ha"] = _pkg
-lav = importlib.import_module("myarea_ha.lavorato")
+ferie = importlib.import_module("myarea_ha.ferie")
 
 
 def g(d):
@@ -74,20 +74,20 @@ class FintoMyArea:
         return sorted((r["causale"], int(r["dal"][8:]), int(r["al"][8:])) for r in self.richieste)
 
 
-class Lavorato(unittest.TestCase):
+class FerieHA(unittest.TestCase):
     def setUp(self):
         class Oggi(date):
             @classmethod
             def today(cls):
                 return cls(2026, 12, 25)
 
-        p = mock.patch.object(lav, "date", Oggi)
+        p = mock.patch.object(ferie, "date", Oggi)
         p.start()
         self.addCleanup(p.stop)
         self.voci = []
 
     def conferma(self, api, d, smwo=False):
-        return self.riprendi(api, lav.aggiungi_voce(self.voci, g(d), smwo))
+        return self.riprendi(api, ferie.aggiungi_voce(self.voci, g(d), smwo))
 
     def riprendi(self, api, voce):
         async def salva():
@@ -96,7 +96,7 @@ class Lavorato(unittest.TestCase):
         async def smwo(d):
             await api.add_justification("SMWO", d)
 
-        testo = asyncio.run(lav.avanza(api, voce, self.voci, salva, smwo))
+        testo = asyncio.run(ferie.avanza(api, voce, self.voci, salva, smwo))
         self.voci.remove(voce)
         return testo
 
@@ -113,7 +113,7 @@ class Lavorato(unittest.TestCase):
 
     def test_21_e_22_insieme(self):
         api = FintoMyArea([(21, 24), (28, 31)])
-        voci = [lav.aggiungi_voce(self.voci, g(d), False) for d in (21, 22)]
+        voci = [ferie.aggiungi_voce(self.voci, g(d), False) for d in (21, 22)]
         testi = [self.riprendi(api, v) for v in voci]
         self.assertEqual(api.stato(), [("FERIE", 23, 24)])
         self.assertEqual(api.ore, {g(21): 8, g(22): 8, g(23): 0, g(24): 0})
@@ -133,9 +133,9 @@ class Lavorato(unittest.TestCase):
 
     def test_revoca_da_approvare(self):
         api = FintoMyArea([(21, 24)], approva_subito=False)
-        with self.assertRaises(lav.Attesa):
+        with self.assertRaises(ferie.Attesa):
             self.conferma(api, 21)
-        with self.assertRaises(lav.Attesa):
+        with self.assertRaises(ferie.Attesa):
             self.conferma(api, 22, smwo=True)
         self.assertEqual((api.stato(), api.ore, api.tolti), ([], {}, [g(21)]))
         api.approva()
@@ -147,7 +147,7 @@ class Lavorato(unittest.TestCase):
     def test_timesheet_chiuso(self):
         api = FintoMyArea([(21, 24)])
         api.status = 2
-        with self.assertRaises(lav.Attesa):
+        with self.assertRaises(ferie.Attesa):
             self.conferma(api, 21)
         self.assertEqual(api.tolti, [])
         api.status = 1
@@ -159,7 +159,7 @@ class Lavorato(unittest.TestCase):
         bloccato = FintoMyArea([(28, 31)], revoke=False)
         for api in (altro_mese, bloccato):
             self.voci = []
-            with self.assertRaises(lav.NonPossibile):
+            with self.assertRaises(ferie.NonPossibile):
                 self.conferma(api, 28)
             self.assertEqual((api.tolti, api.ore), ([], {}))
 

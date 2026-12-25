@@ -6,7 +6,7 @@ from datetime import datetime
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_change
@@ -16,7 +16,7 @@ from .api import MyAreaApi
 from .const import DOMAIN, JUSTIF, PLATFORMS
 from .coordinator import MyAreaCoordinator
 from .entity import Store
-from .lavorato import Attesa, NonPossibile, aggiungi_voce, avanza
+from .ferie import Attesa, NonPossibile, aggiungi_voce, avanza, voci_ferie
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -36,23 +36,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(async_track_time_change(hass, _midnight, hour=0, minute=5, second=0))
 
-    # Giorni di ferie in cui si è lavorato, ancora da completare
-    disco = DiskStore(hass, 1, f"{DOMAIN}.lavorato.{entry.entry_id}")
-    lavorati: list[dict] = (await disco.async_load() or {}).get("voci") or []
-    coordinator.lavorati = lavorati
-    lock_lavorato = asyncio.Lock()
+    # Giorni da togliere dalle ferie, ancora da completare
+    disco = DiskStore(hass, 1, f"{DOMAIN}.ferie.{entry.entry_id}")
+    da_togliere: list[dict] = (await disco.async_load() or {}).get("voci") or []
+    coordinator.ferie_da_togliere = da_togliere
+    lock_ferie = asyncio.Lock()
 
-    async def _salva_lavorati() -> None:
-        await disco.async_save({"voci": lavorati})
+    async def _salva_ferie() -> None:
+        await disco.async_save({"voci": da_togliere})
 
-    async def _smwo_lavorato(day: str) -> None:
+    async def _smwo_al_posto(day: str) -> None:
         # stessa logica di myarea.crea: lo SMWO si spezza intorno a un ROL
         await _crea(day, "SMWO", None, None, store)
 
-    async def _avanza_lavorato(voce: dict, manuale: bool) -> dict:
+    async def _avanza_ferie(voce: dict, automatico: bool) -> str:
         try:
             stato, testo = "ok", await avanza(
-                api, voce, lavorati, _salva_lavorati, _smwo_lavorato
+                api, voce, da_togliere, _salva_ferie, _smwo_al_posto
             )
         except Attesa as err:
             stato, testo = "attesa", str(err)
@@ -61,46 +61,55 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except Exception as err:  # rete, login, rifiuto di MyArea: si riprova
             stato, testo = "attesa", f"errore di MyArea ({err}), riprovo più tardi"
         if stato != "attesa":
-            lavorati.remove(voce)
+            da_togliere.remove(voce)
         cambiato = voce.get("ultimo") != testo
         voce["ultimo"] = testo
-        await _salva_lavorati()
-        esito = {"giorno": voce["giorno"], "smwo": voce["smwo"], "stato": stato, "testo": testo}
-        prefisso = "ERRORE " if stato == "errore" else ""
-        store.set_esito(f"{prefisso}lavorato {voce['giorno']}: {testo}", stato != "errore")
-        # Ai tentativi automatici si avvisa solo se è cambiato qualcosa
-        if manuale or cambiato:
-            hass.bus.async_fire(f"{DOMAIN}_lavorato", esito)
-        return esito
+        await _salva_ferie()
+        cosa = "SMWO al posto delle ferie" if voce["smwo"] else "ferie annullate"
+        prefisso = {"ok": "", "attesa": "IN ATTESA ", "errore": "ERRORE "}[stato]
+        esito = f"{prefisso}{cosa} {voce['giorno']}: {testo}"
+        store.set_esito(esito, stato != "errore")
+        # I tentativi automatici avvisano solo se è cambiato qualcosa
+        if automatico and cambiato:
+            hass.bus.async_fire(
+                f"{DOMAIN}_ferie",
+                {"giorno": voce["giorno"], "smwo": voce["smwo"], "stato": stato, "testo": esito},
+            )
+        return stato
 
-    async def _riprendi_lavorati(_now=None) -> None:
-        if not lavorati:
-            return
-        async with lock_lavorato:
-            for voce in list(lavorati):
-                await _avanza_lavorato(voce, False)
-        await coordinator.async_request_refresh()
-
-    async def handle_lavorato(call: ServiceCall) -> dict:
-        raw = call.data.get("giorno") or ""
-        giorni = raw if isinstance(raw, list) else str(raw).split(",")
-        giorni = sorted({str(g).strip()[:10] for g in giorni if str(g).strip()})
-        if not giorni:
-            raise HomeAssistantError("Serve almeno un giorno (AAAA-MM-GG)")
-        for g in giorni:
-            _solo_mese(g)
-        smwo = bool(call.data.get("smwo", False))
-        async with lock_lavorato:
-            # Prima si registrano tutti: chi rifà il blocco deve sapere quali saltare
-            voci = [aggiungi_voce(lavorati, g, smwo) for g in giorni]
-            await _salva_lavorati()
-            esiti = [await _avanza_lavorato(v, True) for v in voci]
+    async def _togli_ferie(day: str, smwo: bool) -> bool:
+        """Se il giorno è in ferie (anche dal piano annuale) lo toglie, e rifà il
+        blocco con i giorni rimasti. False se il giorno non è in ferie."""
+        async with lock_ferie:
+            if not any(v["giorno"] == day for v in da_togliere):
+                in_ferie = bool(voci_ferie(await api.day_justifications(day)))
+                if not in_ferie:
+                    y, m = (int(x) for x in day.split("-")[:2])
+                    attesa = api.flatten_month(await api.month_requests(y, m))["waiting"]
+                    in_ferie = any(
+                        r["causale"] == "FERIE" and r["dal"] <= day <= r["al"] for r in attesa
+                    )
+                if not in_ferie:
+                    return False
+            voce = aggiungi_voce(da_togliere, day, smwo)
+            await _salva_ferie()
+            stato = await _avanza_ferie(voce, False)
         hass.async_create_task(_refresh_later())
-        return {"giorni": esiti}
+        if stato == "errore":
+            raise HomeAssistantError(voce["ultimo"])
+        return True
+
+    async def _riprendi_ferie(_now=None) -> None:
+        if not da_togliere:
+            return
+        async with lock_ferie:
+            for voce in list(da_togliere):
+                await _avanza_ferie(voce, True)
+        await coordinator.async_request_refresh()
 
     for ora, minuto in ((8, 15), (17, 25)):
         entry.async_on_unload(
-            async_track_time_change(hass, _riprendi_lavorati, hour=ora, minute=minuto, second=0)
+            async_track_time_change(hass, _riprendi_ferie, hour=ora, minute=minuto, second=0)
         )
 
     async def _refresh_later() -> None:
@@ -133,12 +142,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         day = await _day(call)
         _solo_mese(day)
         y, m = (int(x) for x in day.split("-")[:2])
-        await api.assert_aperto(y, m)
         causale = str(call.data["causale"]).upper()
         dalle = call.data.get("dalle") or None
         alle = call.data.get("alle") or None
         if causale not in JUSTIF:
             raise ValueError("Causale non valida")
+        if causale == "SMWO" and not (dalle and alle) and await _togli_ferie(day, True):
+            return
+        await api.assert_aperto(y, m)
         await _crea(day, causale, dalle, alle, store)
 
     async def _crea(
@@ -246,9 +257,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         day = await _day(call)
         _solo_mese(day)
         y, m = (int(x) for x in day.split("-")[:2])
-        await api.assert_aperto(y, m)
         causale = (call.data.get("causale") or "").upper() or None
         anche = call.data.get("anche_in_attesa", True)
+        if causale in (None, "FERIE") and await _togli_ferie(day, False):
+            return
+        await api.assert_aperto(y, m)
         data = await api.month_requests(*map(int, day.split("-")[:2]))
         model = data.get("model") or {}
         stati = (("waiting", True), ("approved", False)) if anche else (("approved", False),)
@@ -281,7 +294,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         msg = await api.apri_mese(today.year, today.month)
         store = hass.data[DOMAIN][entry.entry_id]["store"]
         store.set_esito(msg, True)
-        hass.async_create_task(_riprendi_lavorati())
+        hass.async_create_task(_riprendi_ferie())
         await hass.services.async_call(
             "persistent_notification",
             "create",
@@ -306,9 +319,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_register(DOMAIN, "chiudi", handle_chiudi)
     hass.services.async_register(DOMAIN, "apri", handle_apri)
     hass.services.async_register(DOMAIN, "init_mese", handle_init)
-    hass.services.async_register(
-        DOMAIN, "lavorato", handle_lavorato, supports_response=SupportsResponse.OPTIONAL
-    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -321,5 +331,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_remove(DOMAIN, "chiudi")
     hass.services.async_remove(DOMAIN, "apri")
     hass.services.async_remove(DOMAIN, "init_mese")
-    hass.services.async_remove(DOMAIN, "lavorato")
     return ok

@@ -94,6 +94,7 @@ Il JWT viene salvato in `~/.cache/myarea_tm_token.json` (permessi 0600) e riusat
 | *(nessun flag)* | riepilogo delle richieste del mese e giorni del piano ferie annuale (`--json` per il dato grezzo) |
 | `--crea --causale SMWO\|ROL\|FERIE [--data ...] [--dalle HH:MM --alle HH:MM]` | crea la richiesta e scrive le ore |
 | `--cancella [--data ...] [--causale ...] [--ancheInAttesa]` | revoca le richieste e ripristina le ore |
+| `--togli-ferie --data ... [--prova]` | toglie la FERIE dai giorni indicati, anche se viene dal piano ferie annuale; con `--prova` mostra solo cosa farebbe. Non cambia le ore |
 | `--ore N --data ...` | scrive solo le ore del timesheet, senza toccare le richieste |
 | `--quadratura` | dettagli del timesheet e anomalie del mese |
 | `--chiudi` / `--apri` / `--init-mese` | chiude, riapre o inizializza il timesheet del mese |

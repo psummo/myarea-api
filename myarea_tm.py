@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.9"
+__version__ = "0.1.10"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -667,6 +667,77 @@ class MyArea:
             "managerequests/RevokeRequest",
             {"idRequest": id_request, "selectedPersonId": None, "isLoan": False},
         )
+
+    def day_justifications(self, day_iso: str) -> list:
+        """Giustificativi presenti sul giorno, compresi quelli che non sono tra
+        le richieste del mese (piano ferie annuale)."""
+        data = self.tmapi(
+            "daily/getDayJustifications",
+            {
+                "date": day_iso + "T00:00:00.000Z",
+                "selectedPersonId": None,
+                "isLoan": False,
+            },
+        )
+        return (data.get("model") or {}).get("justifications") or []
+
+    def togli_ferie(self, day_iso: str, prova: bool = False) -> bool:
+        """Toglie la FERIE dal giorno con la stessa chiamata del sito. Non fa
+        nulla se la voce copre anche altri giorni o se MyArea non la rende
+        annullabile. True se tolta (o, in prova, se si potrebbe togliere)."""
+        voci = self.day_justifications(day_iso)
+        for v in voci:
+            print(
+                " -", v.get("name"), "|", v.get("description"), "|", v.get("origin"),
+                "|", str(v.get("fromDate") or "")[:10], str(v.get("toDate") or "")[:10],
+                "| elimina:", bool(v.get("delete")), "revoca:", bool(v.get("revoke")),
+            )
+        ferie = [
+            v for v in voci
+            if "FERIE" in ("%s %s %s" % (v.get("code"), v.get("name"), v.get("description"))).upper()
+        ]
+        if not ferie:
+            print("[-]", day_iso, "nessuna FERIE sul giorno")
+            return False
+        if len(ferie) > 1:
+            print("[-]", day_iso, "più voci FERIE sul giorno, non tocco nulla")
+            return False
+        v = ferie[0]
+        dal = str(v.get("fromDate") or "")[:10]
+        al = str(v.get("toDate") or v.get("fromDate") or "")[:10]
+        if (dal, al) != (day_iso, day_iso):
+            print("[-]", day_iso, "la FERIE va dal", dal, "al", al, "- toglierla cambierebbe altri giorni, non la tocco")
+            return False
+        if v.get("revokeWaiting"):
+            print("[-]", day_iso, "revoca già richiesta, in attesa di approvazione")
+            return False
+        if v.get("delete"):
+            path = "managerequests/DeleteJustification"
+        elif v.get("revoke"):
+            path = "managerequests/RevokeJustification"
+        else:
+            print("[-]", day_iso, "MyArea non permette di togliere questa FERIE: serve chi approva")
+            return False
+        if v.get("dayJustifId") is None:
+            print("[-]", day_iso, "manca l'ID della FERIE, non la tocco")
+            return False
+        if prova:
+            print("[prova]", day_iso, "chiamerei", path)
+            return True
+        out = self.tmapi(
+            path,
+            {
+                "dayJustifId": v["dayJustifId"],
+                "selectedDay": day_iso + "T00:00:00.000Z",
+                "selectedPersonId": None,
+                "isLoan": False,
+            },
+        ).get("model") or {}
+        if not out.get("result"):
+            print("[-]", day_iso, "MyArea ha rifiutato:", out.get("message") or out)
+            return False
+        print("[+]", day_iso, path, "ok")
+        return True
 
     def save_visit(self) -> None:
         if self._ts_opened:
@@ -1366,7 +1437,19 @@ def _main() -> int:
         action="store_true",
         help="in --cancella include anche le in attesa (default: solo approvate)",
     )
+    ap.add_argument(
+        "--togli-ferie",
+        action="store_true",
+        help="toglie la FERIE dai giorni di --data, anche se viene dal piano ferie annuale (non cambia le ore)",
+    )
+    ap.add_argument(
+        "--prova",
+        action="store_true",
+        help="con --togli-ferie: mostra cosa farebbe, senza modificare nulla",
+    )
     args = ap.parse_args()
+    if args.prova and not args.togli_ferie:
+        ap.error("--prova vale solo con --togli-ferie")
     global VERBOSE
     VERBOSE = bool(args.verbose)
     now = datetime.now()
@@ -1458,6 +1541,22 @@ def _main() -> int:
             tsid, detail = client.open_timesheet(year, month)
             print("[+] fatto", day, "ore richieste", args.ore, "- ora nel timesheet:", client.hours_for_day(detail, day))
         return 0
+
+    if args.togli_ferie:
+        if not args.data:
+            print("Serve --data (es. 21,22)", file=sys.stderr)
+            return 1
+        esiti = []
+        for day in giorni_da_spec(args.data):
+            print("===", label_giorno(day))
+            try:
+                esiti.append(client.togli_ferie(day, prova=args.prova))
+            except Exception as e:
+                print("ERRORE", day, e, file=sys.stderr)
+                if is_401(e):
+                    print(PASS_HINT, file=sys.stderr)
+                esiti.append(False)
+        return 0 if all(esiti) else 1
 
     if (args.crea or args.cancella) and not args.data:
         args.data = str(datetime.now().day)

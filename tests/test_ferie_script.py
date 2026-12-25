@@ -31,6 +31,7 @@ class Server:
             for i, (a, b) in enumerate(blocchi, 1)
         }
         self.approva_subito = approva_subito
+        self.approvate = []
         self.attesa, self.ore, self.scritture = {}, {}, []
 
     def chiedi(self, causale, dal, al):
@@ -43,7 +44,8 @@ class Server:
         if path == "dashboard/GetMonthRequests":
             return {"model": {"waiting": [
                 {"idRequest": i, "justification": {"code": c, "fromDate": a, "toDate": b}}
-                for i, (c, a, b) in self.attesa.items()]}}
+                for i, (c, a, b) in self.attesa.items()],
+                "approved": self.approvate}}
         if path == "daily/GetJustificationDetails":
             return {"model": {"approvers": [{"idApprover": 5}]}}
         self.scritture.append(path)
@@ -95,6 +97,14 @@ class FerieScript(unittest.TestCase):
         s = Server([(21, 24)])
         self.assertEqual(self.lancia(s, "--crea", "--causale", "SMWO", "--data", "22"), 0)
         self.assertEqual(s.stato(), [("FERIE", 21, 21), ("FERIE", 23, 24), ("SMWO", 22, 22)])
+
+    def test_rilancio_con_ferie_revocate_ancora_in_elenco(self):
+        # caso reale del 25/12: la FERIE 21-24 revocata resta tra le approvate
+        s = Server([(28, 31)])
+        s.approvate = [{"idRequest": 9, "justification": {"code": "FERIE", "fromDate": g(21), "toDate": g(24)}}]
+        self.assertEqual(self.lancia(s, "--crea", "--causale", "SMWO", "--data", "22"), 0)
+        self.assertEqual(self.lancia(s, "--cancella", "--causale", "FERIE", "--data", "21"), 0)
+        self.assertEqual((s.stato(), s.ore), ([("SMWO", 22, 22)], {21: 8, 22: 8}))
 
     def test_prova(self):
         s = Server([(21, 24)])

@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.14"
+__version__ = "0.1.15"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -1630,6 +1630,7 @@ def _main() -> int:
 
     # Giorni già in ferie (anche dal piano annuale) da annullare o sostituire
     liberati: set = set()
+    senza_ferie: set = set()
     causale_up = (args.causale or "").upper()
     if (args.cancella and causale_up in ("", "FERIE")) or (args.crea and causale_up in ("SMWO", "ROL")):
         giorni = giorni_da_spec(args.data)
@@ -1642,6 +1643,9 @@ def _main() -> int:
         if esito is None:
             return 1
         liberati = esito
+        # Verificato sui giustificativi: qui non c'è più nessuna FERIE approvata,
+        # anche se l'elenco richieste continua a mostrare quella revocata.
+        senza_ferie = set(giorni)
     if args.prova:
         if not liberati:
             print("Nessuna ferie da togliere sui giorni indicati")
@@ -1660,9 +1664,11 @@ def _main() -> int:
                 mesi[key] = client.flatten_requests(client.month_requests(year, month))
             items = mesi[key]
             targets = client.covering(items, day, args.causale)
-            if day in liberati:
-                # già tolte sopra, l'elenco può mostrarle ancora
-                targets = [t for t in targets if t["causale"] != "FERIE"]
+            if day in senza_ferie:
+                targets = [
+                    t for t in targets if t["causale"] != "FERIE"
+                    or (t["stato"] == "waiting" and day not in liberati)
+                ]
             if args.ancheInAttesa:
                 targets = [t for t in targets if t["stato"] in ("waiting", "approved")]
             else:
@@ -1675,7 +1681,7 @@ def _main() -> int:
             ferie_rimaste = [
                 t for t in client.covering(items, day, "FERIE")
                 if t["stato"] in ("waiting", "approved") and t.get("idRequest") not in tolti
-                and day not in liberati
+                and day not in liberati and not (t["stato"] == "approved" and day in senza_ferie)
             ]
             for t in targets:
                 print(" -", t["causale"], t["stato"], t["dal"], t["al"], t["idRequest"])
@@ -1703,7 +1709,7 @@ def _main() -> int:
             client.assert_timesheet_aperto(year, month)
             data = client.month_requests(year, month)
             attivi = [t for t in client.flatten_requests(data) if t["stato"] in ("waiting", "approved")]
-            if day in liberati:
+            if day in senza_ferie:
                 attivi = [t for t in attivi if t["causale"] != "FERIE"]
 
             def _approver(cau):

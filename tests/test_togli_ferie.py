@@ -75,7 +75,7 @@ class RifaiFerie(unittest.TestCase):
 
     VOLUTI = ["2026-12-%02d" % d for d in (23, 24, 28, 29, 30, 31)]
 
-    def esegui(self, blocchi, revoca_in_attesa=False, conferma=True, prova=False, **extra):
+    def esegui(self, blocchi, voluti=None, revoca_in_attesa=False, conferma=True, prova=False, **extra):
         c = myarea_tm.MyArea()
         blocchi = {b: dict(voce(fromDate=b[0], toDate=b[1], dayJustifId=i), **extra)
                    for i, b in enumerate(blocchi, 1)}
@@ -104,7 +104,7 @@ class RifaiFerie(unittest.TestCase):
             extract_order=lambda d: {},
             set_hours_if_needed=lambda t, det, d, h, o: ore.append((d, h)),
         ):
-            ok = c.rifai_ferie(2026, 12, self.VOLUTI, prova=prova, conferma=lambda: conferma)
+            ok = c.rifai_ferie(2026, 12, voluti or self.VOLUTI, prova=prova, conferma=lambda: conferma)
         return ok, tolti, creati, ore
 
     B1 = ("2026-12-21", "2026-12-24")
@@ -117,6 +117,12 @@ class RifaiFerie(unittest.TestCase):
         self.assertEqual(creati, ["2026-12-23", "2026-12-24"])
         self.assertEqual(ore, [("2026-12-23", 0), ("2026-12-24", 0)])
 
+    def test_blocco_non_elencato_resta(self):
+        ok, tolti, creati, _ = self.esegui([self.B1, self.B2], voluti=["2026-12-23", "2026-12-24"])
+        self.assertTrue(ok)
+        self.assertEqual(tolti, [self.B1])
+        self.assertEqual(creati, ["2026-12-23", "2026-12-24"])
+
     def test_blocco_unico_e_blocchi_di_un_giorno(self):
         ok, tolti, creati, _ = self.esegui([("2026-12-21", "2026-12-31")])
         self.assertTrue(ok)
@@ -125,7 +131,7 @@ class RifaiFerie(unittest.TestCase):
         singoli = [("2026-12-%02d" % d,) * 2 for d in (21, 22, 23, 24, 28, 29, 30, 31)]
         ok, tolti, creati, _ = self.esegui(singoli)
         self.assertTrue(ok)
-        self.assertEqual(tolti, singoli[:2])
+        self.assertEqual(tolti, [])
         self.assertEqual(creati, [])
 
     def test_nessuna_modifica(self):

@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.11"
+__version__ = "0.1.12"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -736,9 +736,9 @@ class MyArea:
         return True
 
     def rifai_ferie(self, year: int, month: int, voluti: list, prova: bool = False, conferma=None) -> bool:
-        """Toglie per intero i blocchi FERIE del mese che contengono giorni non
-        voluti e ricrea i giorni voluti che restano scoperti. I blocchi con soli
-        giorni voluti restano come sono. Si può rilanciare: riparte da ciò che
+        """Toglie per intero i blocchi FERIE del mese che contengono sia giorni
+        voluti sia giorni non voluti e ricrea i giorni voluti che restano
+        scoperti. Tutti gli altri blocchi restano come sono. Si può rilanciare: riparte da ciò che
         manca. Prima di modificare chiama conferma()."""
         import calendar
 
@@ -754,16 +754,17 @@ class MyArea:
         print("=== FERIE nel mese (%d blocchi) ===" % len(blocchi))
         via, problemi = [], []
         for (dal, al), righe in sorted(blocchi.items()):
+            tocca = any(d in voluti for d, _ in righe)
             extra = [d for d, _ in righe if d not in voluti and not festivo_nazionale(d)]
             print("Blocco dal %s al %s (%s): %s" % (
                 dal, al, righe[0][1].get("origin") or "origine sconosciuta",
-                "DA TOGLIERE" if extra else "resta com'è",
+                "DA TOGLIERE" if extra and tocca else "resta com'è",
             ))
             for d, v in righe:
                 print("  ", label_giorno(d), "| id", v.get("dayJustifId"),
                       "| elimina:", bool(v.get("delete")), "revoca:", bool(v.get("revoke")),
                       "| revoca in attesa" if v.get("revokeWaiting") else "")
-            if not extra:
+            if not (extra and tocca):
                 continue
             via.append((dal, al))
             pref = "%04d-%02d-" % (year, month)
@@ -1552,7 +1553,7 @@ def _main() -> int:
     ap.add_argument(
         "--rifai-ferie",
         action="store_true",
-        help="rifà le ferie del mese corrente: toglie i blocchi con giorni non elencati in --data e ricrea quelli elencati (chiede conferma)",
+        help="rifà le ferie del mese corrente: toglie i blocchi che contengono giorni di --data insieme ad altri giorni e ricrea solo quelli di --data; gli altri blocchi non cambiano (chiede conferma)",
     )
     ap.add_argument(
         "--prova",
@@ -1656,7 +1657,7 @@ def _main() -> int:
 
     if args.rifai_ferie:
         if not args.data:
-            print("Serve --data con i giorni di ferie voluti (es. 23,24,28-31)", file=sys.stderr)
+            print("Serve --data con i giorni di ferie da tenere nel blocco (es. 23,24)", file=sys.stderr)
             return 1
         try:
             voluti = giorni_da_spec(args.data)

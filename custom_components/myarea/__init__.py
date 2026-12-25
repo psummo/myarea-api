@@ -13,6 +13,7 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.storage import Store as DiskStore
 
 from .api import MyAreaApi
+from .calendario import festivo_nazionale
 from .const import DOMAIN, JUSTIF, PLATFORMS
 from .coordinator import MyAreaCoordinator
 from .entity import Store
@@ -273,7 +274,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 td = str(j.get("toDate") or fd)[:10]
                 if fd <= day <= td and (causale is None or code == causale):
                     await api.delete_or_revoke(r["idRequest"], waiting)
-        await api.set_hours(day, 8)
+        await api.set_hours(day, 0 if festivo_nazionale(day) else 8)
         store.set_esito(f"Cancellate richieste del {day}", True)
         hass.async_create_task(_refresh_later())
 

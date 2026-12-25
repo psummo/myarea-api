@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
-__version__ = "0.1.15"
+__version__ = "0.1.16"
 
 CACHE_PATH = os.environ.get(
     "MYAREA_TOKEN_FILE", os.path.expanduser("~/.cache/myarea_tm_token.json")
@@ -1693,7 +1693,7 @@ def _main() -> int:
                 ts_cache[key] = client.open_timesheet(year, month)
             tsid, detail = ts_cache[key]
             order = client.extract_order(detail)
-            ore = 0 if ferie_rimaste else 8
+            ore = 0 if ferie_rimaste or festivo_nazionale(day) else 8
             if ferie_rimaste:
                 print(" FERIE ancora presente", day, "-> timesheet resta 0")
             client.set_hours_if_needed(tsid, detail, day, ore, order)

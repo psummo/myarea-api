@@ -106,6 +106,12 @@ class FerieScript(unittest.TestCase):
         self.assertEqual(self.lancia(s, "--cancella", "--causale", "FERIE", "--data", "21"), 0)
         self.assertEqual((s.stato(), s.ore), ([("SMWO", 22, 22)], {21: 8, 22: 8}))
 
+    def test_cancella_su_un_festivo_lascia_zero_ore(self):
+        s = Server([])
+        s.chiedi("SMWO", g(25), g(25))
+        self.assertEqual(self.lancia(s, "--cancella", "--ancheInAttesa", "--data", "25"), 0)
+        self.assertEqual((s.stato(), s.ore), ([], {25: 0}))
+
     def test_prova(self):
         s = Server([(21, 24)])
         self.assertEqual(self.lancia(s, "--cancella", "--causale", "FERIE", "--data", "21", "--prova"), 0)
